@@ -95,9 +95,22 @@ export interface AttackAnimationEvent {
   damage: number;
   effectiveness: number;
   isCrit: boolean;
+  defenderIndex?: number;
+  defenderRemainingHp?: number;
+  startLogs?: TurnLog[];
+  impactLogs?: TurnLog[];
+}
+
+export interface PublicArenaSlot {
+  id: string;
+  name: string;
+  hostName?: string;
+  status: 'EMPTY' | 'WAITING' | 'BATTLING' | 'CHECKING';
 }
 
 export type PeerMessage =
+  | { type: 'QUERY_ROOM' }
+  | { type: 'ROOM_INFO'; hostName: string; status: 'WAITING' | 'BATTLING' }
   | { type: 'JOIN'; playerName: string }
   | { type: 'PLAYER_INFO'; playerName: string }
   | { type: 'SELECT_TEAM'; team: BattlePokemon[] }
@@ -105,6 +118,8 @@ export type PeerMessage =
   | { type: 'SUBMIT_ACTION'; action: TurnAction }
   | { type: 'SYNC_TURN'; results: {
       actionLogs: TurnLog[];
+      initialLogs?: TurnLog[];
+      remainingLogs?: TurnLog[];
       updatedHostTeam: BattlePokemon[];
       updatedGuestTeam: BattlePokemon[];
       hostActiveIndex: number;
@@ -114,6 +129,7 @@ export type PeerMessage =
       attackEvents?: AttackAnimationEvent[];
       needsHostSwitch?: boolean;
       needsGuestSwitch?: boolean;
+      botNextIndex?: number;
     }}
   | { type: 'FORCED_SWITCH'; pokemonIndex: number }
   | { type: 'REMATCH' }

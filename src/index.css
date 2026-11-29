@@ -39,6 +39,70 @@
   height: 12px;
 }
 
+@keyframes pokemon-idle-bob {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+.pokemon-idle-bob {
+  animation: pokemon-idle-bob 2.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+/* Stadium Battlefield Spotlight & Atmosphere Keyframes */
+@keyframes stadium-spotlight-1 {
+  0%, 100% {
+    transform: rotate(-15deg) skewX(-8deg);
+    opacity: 0.22;
+  }
+  50% {
+    transform: rotate(15deg) skewX(10deg);
+    opacity: 0.45;
+  }
+}
+
+@keyframes stadium-spotlight-2 {
+  0%, 100% {
+    transform: rotate(18deg) skewX(12deg);
+    opacity: 0.25;
+  }
+  50% {
+    transform: rotate(-12deg) skewX(-10deg);
+    opacity: 0.48;
+  }
+}
+
+@keyframes stadium-pokeball-pulse {
+  0%, 100% {
+    filter: drop-shadow(0 0 8px rgba(16, 185, 129, 0.25));
+    opacity: 0.75;
+  }
+  50% {
+    filter: drop-shadow(0 0 22px rgba(16, 185, 129, 0.55));
+    opacity: 0.95;
+  }
+}
+
+.spotlight-beam-left {
+  animation: stadium-spotlight-1 7.5s ease-in-out infinite;
+  transform-origin: top left;
+  will-change: transform, opacity;
+}
+
+.spotlight-beam-right {
+  animation: stadium-spotlight-2 8.5s ease-in-out infinite;
+  transform-origin: top right;
+  will-change: transform, opacity;
+}
+
+.stadium-pokeball-glow {
+  animation: stadium-pokeball-pulse 3.6s ease-in-out infinite;
+}
+
 ::-webkit-scrollbar-track {
   background: #1d2e20; 
   border-left: 2px solid #423223;

@@ -14,13 +14,13 @@ export function AttackVFX({ event, stage, isPlayerAttacker }: AttackVFXProps) {
   if (!event || stage === 'idle') return null;
 
   // Coordinate setup in percentage of the stadium
-  // Player is bottom-left (~20%, ~75%)
-  // Opponent is top-right (~80%, ~28%)
-  const startX = isPlayerAttacker ? '22%' : '78%';
-  const startY = isPlayerAttacker ? '72%' : '30%';
+  // Player center: bottom-left (24%, 70%)
+  // Opponent center: top-right (74%, 27%)
+  const startX = isPlayerAttacker ? '24%' : '74%';
+  const startY = isPlayerAttacker ? '70%' : '27%';
 
-  const targetX = isPlayerAttacker ? '78%' : '22%';
-  const targetY = isPlayerAttacker ? '30%' : '72%';
+  const targetX = isPlayerAttacker ? '74%' : '24%';
+  const targetY = isPlayerAttacker ? '27%' : '70%';
 
   const type = event.moveType;
 
