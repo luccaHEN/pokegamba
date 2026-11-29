@@ -10,7 +10,6 @@ import {
   KeyRound,
   ShieldAlert,
   User,
-  Zap,
   Info
 } from 'lucide-react';
 import { Button } from '../ui/Button';

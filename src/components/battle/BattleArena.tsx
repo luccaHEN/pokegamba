@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import type { BattlePokemon, TurnAction, TurnLog, AttackAnimationEvent, ChatMessage, PokemonType } from '../../types/battle';
+import type { BattlePokemon, TurnAction, TurnLog, AttackAnimationEvent, ChatMessage } from '../../types/battle';
 import { PokemonTypeBadge } from '../pokemon/PokemonTypeBadge';
 import { Button } from '../ui/Button';
 import {
@@ -15,12 +15,7 @@ import {
   Flag,
   LogOut,
   Zap,
-  Sparkles,
-  Shield,
-  X,
-  Flame,
-  Droplets,
-  Leaf
+  X
 } from 'lucide-react';
 import { cn } from '../../utils/cn';
 import { AttackVFX } from './AttackVFX';

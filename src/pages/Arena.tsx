@@ -793,6 +793,7 @@ export default function Arena() {
     attackEvents?: AttackAnimationEvent[];
     needsHostSwitch?: boolean;
     needsGuestSwitch?: boolean;
+    botNextIndex?: number;
   }) => {
     // Reset action refs
     playerActionRef.current = null;
