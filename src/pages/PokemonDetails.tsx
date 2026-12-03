@@ -18,6 +18,13 @@ import type { DetailTabItem } from '../components/pokemon/PokemonDetailTabs';
 import { REGIONAL_OBTAIN_GUIDE } from '../data/regionalForms';
 import { COBBLEMON_NATURES } from '../data/natures';
 import raticateImg from '../assets/raticate.png';
+import {
+  countEvolutionNodes,
+  extractSpeciesIdFromUrl,
+  findNextEvolutions,
+  formatEvolutionDetail,
+} from '../utils/evolution';
+import type { EvolutionChainNode, EvolutionDetail } from '../utils/evolution';
 
 export default function PokemonDetails() {
   const { id } = useParams<{ id: string }>();
@@ -25,7 +32,7 @@ export default function PokemonDetails() {
   const [searchParams] = useSearchParams();
   const [pokemon, setPokemon] = useState<Pokemon | null>(null);
   const [species, setSpecies] = useState<PokemonSpecies | null>(null);
-  const [evolutionChain, setEvolutionChain] = useState<Pokemon[]>([]);
+  const [evolutionTree, setEvolutionTree] = useState<EvolutionChainNode | null>(null);
   const [weaknesses, setWeaknesses] = useState<string[]>([]);
   const [resistances, setResistances] = useState<string[]>([]);
   const [immunities, setImmunities] = useState<string[]>([]);
@@ -54,11 +61,11 @@ export default function PokemonDetails() {
       { id: 'section-moves', label: 'Ataques', icon: Swords },
       { id: 'section-smogon', label: 'Builds Smogon', icon: Trophy },
     ];
-    if (evolutionChain.length > 1) {
+    if (countEvolutionNodes(evolutionTree) > 1) {
       list.push({ id: 'section-evolution', label: 'Evoluções', icon: GitFork });
     }
     return list;
-  }, [evolutionChain.length]);
+  }, [evolutionTree]);
 
   const handleSelectTab = (tabId: string) => {
     setActiveTab(tabId);
@@ -209,21 +216,35 @@ export default function PokemonDetails() {
         }
 
         // Fetch Evolution Chain
+        setEvolutionTree(null);
         if (s.evolution_chain?.url) {
           const chainId = s.evolution_chain.url.split('/').filter(Boolean).pop();
           if (chainId) {
             const chainData = await pokeApi.get<any>(`/evolution-chain/${chainId}`);
-            const evos: string[] = [];
-            
-            const extractEvolutions = (node: any) => {
-              evos.push(node.species.name);
-              node.evolves_to.forEach((evo: any) => extractEvolutions(evo));
+
+            const buildNode = async (node: any): Promise<EvolutionChainNode | null> => {
+              const speciesName: string = node.species.name;
+              const speciesId = extractSpeciesIdFromUrl(node.species.url);
+              const pokemonData = await pokeApi
+                .getPokemon(speciesId ?? speciesName)
+                .catch(() => null);
+              if (!pokemonData) return null;
+
+              const children = await Promise.all(
+                (node.evolves_to || []).map((child: any) => buildNode(child))
+              );
+
+              return {
+                speciesId: speciesId ?? pokemonData.id,
+                speciesName,
+                pokemon: pokemonData,
+                evolutionDetails: (node.evolution_details || []) as EvolutionDetail[],
+                evolvesTo: children.filter(Boolean) as EvolutionChainNode[],
+              };
             };
-            extractEvolutions(chainData.chain);
-            
-            const evoPromises = evos.map(name => pokeApi.getPokemon(name).catch(() => null));
-            const evoResults = await Promise.all(evoPromises);
-            setEvolutionChain(evoResults.filter(Boolean) as Pokemon[]);
+
+            const tree = await buildNode(chainData.chain);
+            setEvolutionTree(tree);
           }
         }
 
@@ -247,6 +268,8 @@ export default function PokemonDetails() {
   if (!pokemon || !species) {
     return <div className="text-center text-red-400">Pokémon não encontrado.</div>;
   }
+
+  const nextEvolutions = findNextEvolutions(evolutionTree, species.id);
 
   const description = species.flavor_text_entries.find(f => f.language.name === 'en')?.flavor_text.replace(/\f/g, ' ') || 'No description available.';
 
@@ -320,6 +343,29 @@ export default function PokemonDetails() {
                   <PokemonTypeBadge key={t.type.name} type={t.type.name} className="px-4 py-1.5 text-sm shadow-md" />
                 ))}
               </div>
+              {nextEvolutions.length > 0 && (
+                <div className="mt-4 flex flex-wrap gap-2">
+                  {nextEvolutions.map((nextEvo) => {
+                    const req = formatEvolutionDetail(nextEvo.evolutionDetails);
+                    return (
+                      <Link
+                        key={nextEvo.speciesId}
+                        to={`/pokemon/${nextEvo.pokemon.id}`}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cobble-900/90 border border-yellow-500/40 text-xs font-bold text-yellow-200 hover:border-yellow-400 hover:bg-cobble-900 transition-all shadow-sm"
+                      >
+                        <GitFork className="w-3.5 h-3.5 text-yellow-400 shrink-0" />
+                        <span>
+                          Evolui para{' '}
+                          <span className="capitalize text-white">
+                            {nextEvo.pokemon.name.replace('-', ' ')}
+                          </span>
+                          {req && <span className="text-yellow-400"> ({req})</span>}
+                        </span>
+                      </Link>
+                    );
+                  })}
+                </div>
+              )}
             </div>
             
             <div className="flex gap-6 bg-cobble-900/80 p-5 rounded-2xl border border-cobble-700 shadow-inner">
@@ -553,40 +599,11 @@ export default function PokemonDetails() {
           </div>
 
           {/* Evolution Chain */}
-          {evolutionChain.length > 1 && (
+          {evolutionTree && countEvolutionNodes(evolutionTree) > 1 && (
             <div id="section-evolution" className="scroll-mt-20 pt-8 border-t border-cobble-700">
               <h3 className="text-2xl font-black mb-8 text-center text-white">Linha Evolutiva</h3>
-              <div className="flex flex-wrap justify-center items-center gap-4 md:gap-8 bg-cobble-900/50 p-8 rounded-3xl border border-cobble-700/50 shadow-inner">
-                {evolutionChain.map((evo, idx) => (
-                  <div key={evo.id} className="flex items-center gap-4 md:gap-8">
-                    <Link to={`/pokemon/${evo.id}`} className="group flex flex-col items-center">
-                      <div className={cn(
-                        "w-24 h-24 md:w-32 md:h-32 rounded-full flex items-center justify-center p-4 transition-all duration-300 border-4 shadow-xl",
-                        evo.id === pokemon.id 
-                          ? "bg-blue-500/20 border-blue-500 scale-110" 
-                          : "bg-cobble-800 border-cobble-600 group-hover:border-blue-400 group-hover:scale-105"
-                      )}>
-                        <img 
-                          src={
-                            (evo.id === 20 || evo.name === 'raticate' || evo.name === 'raticate-alola')
-                              ? raticateImg
-                              : (evo.sprites.other['official-artwork'].front_default || evo.sprites.front_default)
-                          } 
-                          alt={evo.name}
-                          className="w-full h-full object-contain drop-shadow-md"
-                        />
-                      </div>
-                      <span className="mt-4 font-bold capitalize text-cobble-200 group-hover:text-white transition-colors">
-                        {evo.name}
-                      </span>
-                    </Link>
-                    {idx < evolutionChain.length - 1 && (
-                      <div className="text-cobble-600 hidden md:block">
-                        <ArrowLeft className="w-8 h-8 rotate-180" />
-                      </div>
-                    )}
-                  </div>
-                ))}
+              <div className="flex justify-center items-center bg-cobble-900/50 p-6 md:p-8 rounded-3xl border border-cobble-700/50 shadow-inner overflow-x-auto">
+                <EvolutionBranch node={evolutionTree} currentSpeciesId={species.id} />
               </div>
             </div>
           )}
@@ -624,6 +641,69 @@ export default function PokemonDetails() {
       >
         <ChevronUp className="w-6 h-6 stroke-[3]" />
       </button>
+    </div>
+  );
+}
+
+function EvolutionBranch({
+  node,
+  currentSpeciesId,
+}: {
+  node: EvolutionChainNode;
+  currentSpeciesId: number;
+}) {
+  const { pokemon: evo, speciesId, evolvesTo } = node;
+  const isCurrent = speciesId === currentSpeciesId;
+  const sprite =
+    evo.id === 20 || evo.name === 'raticate' || evo.name === 'raticate-alola'
+      ? raticateImg
+      : evo.sprites.other['official-artwork'].front_default || evo.sprites.front_default;
+
+  return (
+    <div className="flex flex-col md:flex-row items-center gap-4 md:gap-6">
+      <Link to={`/pokemon/${evo.id}`} className="group flex flex-col items-center shrink-0">
+        <div
+          className={cn(
+            "w-24 h-24 md:w-28 md:h-28 rounded-full flex items-center justify-center p-4 transition-all duration-300 border-4 shadow-xl",
+            isCurrent
+              ? "bg-blue-500/20 border-blue-500 scale-110"
+              : "bg-cobble-800 border-cobble-600 group-hover:border-blue-400 group-hover:scale-105"
+          )}
+        >
+          <img
+            src={sprite}
+            alt={evo.name}
+            className="w-full h-full object-contain drop-shadow-md"
+          />
+        </div>
+        <span className="mt-3 font-bold capitalize text-cobble-200 group-hover:text-white transition-colors text-center">
+          {evo.name.replace('-', ' ')}
+        </span>
+      </Link>
+
+      {evolvesTo.length > 0 && (
+        <div className={cn("flex flex-col gap-5", evolvesTo.length > 1 && "items-start")}>
+          {evolvesTo.map((child) => {
+            const requirement = formatEvolutionDetail(child.evolutionDetails);
+            return (
+              <div
+                key={child.speciesId}
+                className="flex flex-col md:flex-row items-center gap-3 md:gap-5"
+              >
+                <div className="flex flex-col items-center gap-1.5 min-w-[84px]">
+                  {requirement && (
+                    <span className="px-2.5 py-1 rounded-lg bg-cobble-800 border border-yellow-500/40 text-yellow-300 text-xs font-extrabold whitespace-nowrap shadow-sm">
+                      {requirement}
+                    </span>
+                  )}
+                  <ArrowLeft className="w-6 h-6 text-cobble-500 -rotate-90 md:rotate-180" />
+                </div>
+                <EvolutionBranch node={child} currentSpeciesId={currentSpeciesId} />
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
