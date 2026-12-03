@@ -33,7 +33,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [System.IO.Compression.ZipFile]::OpenRead($env:SRC_ARCHIVE)
 try {
   foreach ($entry in $zip.Entries) {
-    if ($entry.FullName -match '(^|/)data/[^/]+/(spawn_pool_world|species|jobs|loot_table)/.*\\.json$') {
+    if ($entry.FullName -match '(^|/)data/[^/]+/(spawn_pool_world|species|jobs|loot_table|raid)/.*\\.json$') {
       $rel = $entry.FullName -replace '/', '\\'
       $outPath = Join-Path $env:DEST_DIR $rel
       $parent = Split-Path $outPath -Parent
@@ -234,18 +234,19 @@ function parseLootTableEntries(lootTableJson, lootTablesById, depth = 0) {
     if (!Array.isArray(pool.entries)) continue;
     for (const entry of pool.entries) {
       if (entry.type === 'minecraft:item' && entry.name) {
+        if (entry.name === 'minecraft:air') continue;
         let count = '1';
         if (Array.isArray(entry.functions)) {
-          const countFn = entry.functions.find((fn) => fn.function === 'set_count');
-          if (countFn?.count) {
+          const countFn = entry.functions.find((fn) => fn.function === 'set_count' || fn.function === 'minecraft:set_count');
+          if (countFn?.count !== undefined) {
             if (typeof countFn.count === 'number') {
-              count = String(countFn.count);
+              count = String(Math.round(countFn.count));
             } else if (
               typeof countFn.count === 'object' &&
               countFn.count.min !== undefined &&
               countFn.count.max !== undefined
             ) {
-              count = `${countFn.count.min}-${countFn.count.max}`;
+              count = `${Math.round(countFn.count.min)}-${Math.round(countFn.count.max)}`;
             }
           }
         }
@@ -354,6 +355,106 @@ function compileCobbleworkers(jobsRaw, lootTablesById, speciesTraitsMap, configD
   };
 }
 
+function parseJson5(raw) {
+  const withoutComments = raw
+    .replace(/^\s*\/\/.*$/gm, '')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/,\s*([}\]])/g, '$1');
+  return JSON.parse(withoutComments);
+}
+
+function compileRaids(instanceDir, raidBossesByKey, lootTablesById, speciesTraitsMap) {
+  const tierOrder = [
+    { key: 'TIER_ONE', file: 'tier_one.json5', label: 'Tier 1', lootId: 'cobblemonraiddens:raid/tier/tier_one' },
+    { key: 'TIER_TWO', file: 'tier_two.json5', label: 'Tier 2', lootId: 'cobblemonraiddens:raid/tier/tier_two' },
+    { key: 'TIER_THREE', file: 'tier_three.json5', label: 'Tier 3', lootId: 'cobblemonraiddens:raid/tier/tier_three' },
+    { key: 'TIER_FOUR', file: 'tier_four.json5', label: 'Tier 4', lootId: 'cobblemonraiddens:raid/tier/tier_four' },
+    { key: 'TIER_FIVE', file: 'tier_five.json5', label: 'Tier 5', lootId: 'cobblemonraiddens:raid/tier/tier_five' },
+    { key: 'TIER_SIX', file: 'tier_six.json5', label: 'Tier 6', lootId: 'cobblemonraiddens:raid/tier/tier_six' },
+    { key: 'TIER_SEVEN', file: 'tier_seven.json5', label: 'Tier 7', lootId: 'cobblemonraiddens:raid/tier/tier_seven' }
+  ];
+
+  const raidConfigDir = path.join(instanceDir, 'config', 'cobblemonraiddens');
+  const tiers = tierOrder.map((t) => {
+    let cfg = {};
+    const cfgPath = path.join(raidConfigDir, t.file);
+    if (fs.existsSync(cfgPath)) {
+      try {
+        cfg = parseJson5(fs.readFileSync(cfgPath, 'utf-8'));
+      } catch (err) {
+        console.warn(`Aviso ao ler ${t.file}:`, err.message);
+      }
+    }
+
+    const rawLoot = lootTablesById[t.lootId];
+    const lootMap = new Map();
+    if (rawLoot) {
+      for (const li of parseLootTableEntries(rawLoot, lootTablesById)) {
+        if (!lootMap.has(li.item)) lootMap.set(li.item, li);
+      }
+    }
+
+    return {
+      id: t.key,
+      label: t.label,
+      bossLevel: cfg.boss_level ?? 0,
+      rewardLevel: cfg.reward_level ?? 0,
+      ivs: cfg.ivs ?? 0,
+      haRate: cfg.ha_rate ?? 0,
+      healthMultiplier: cfg.health_multiplier ?? 1,
+      multiplayerHealthMultiplier: cfg.multiplayer_health_multiplier ?? 1,
+      maxPlayers: cfg.max_players ?? 4,
+      currency: cfg.currency ?? 0,
+      shinyRate: cfg.shiny_rate ?? -1,
+      lootItems: Array.from(lootMap.values())
+    };
+  });
+
+  const slugToId = new Map();
+  for (const sp of Object.values(speciesTraitsMap)) {
+    slugToId.set(sp.slug, sp.id);
+  }
+
+  const bosses = [];
+  const pokemonRaids = {};
+
+  for (const [bossKey, raw] of Object.entries(raidBossesByKey)) {
+    const speciesName = String(raw?.pokemon?.species || bossKey.split('_')[0] || '').toLowerCase();
+    const slug = speciesName.replace(/[^a-z0-9]+/g, '');
+    const pokemonId = slugToId.get(slug) || null;
+
+    const bossLootMap = new Map();
+    if (raw.loot_table && lootTablesById[raw.loot_table]) {
+      for (const li of parseLootTableEntries(lootTablesById[raw.loot_table], lootTablesById)) {
+        if (!bossLootMap.has(li.item)) bossLootMap.set(li.item, li);
+      }
+    }
+
+    const bossObj = {
+      id: bossKey,
+      species: speciesName,
+      pokemonId,
+      tier: raw.raid_tier || 'TIER_ONE',
+      type: String(raw.raid_type || 'NORMAL').toLowerCase(),
+      feature: raw.raid_feature || 'DEFAULT',
+      weight: raw.weight ?? 1,
+      moves: Array.isArray(raw?.pokemon?.moves) ? raw.pokemon.moves : [],
+      lootTable: raw.loot_table || null,
+      lootItems: Array.from(bossLootMap.values())
+    };
+
+    bosses.push(bossObj);
+    if (pokemonId) {
+      if (!pokemonRaids[pokemonId]) pokemonRaids[pokemonId] = [];
+      pokemonRaids[pokemonId].push(bossObj);
+    }
+  }
+
+  bosses.sort((a, b) => (a.pokemonId || 9999) - (b.pokemonId || 9999) || a.id.localeCompare(b.id));
+
+  return { tiers, bosses, pokemonRaids };
+}
+
 function main() {
   const instanceDir = process.argv[2] || DEFAULT_INSTANCE_DIR;
   if (!fs.existsSync(instanceDir)) {
@@ -370,7 +471,9 @@ function main() {
     findMatchingArchive(modsDir, 'cobblemon-additions-'),
     findMatchingArchive(modsDir, 'zamega-'),
     findMatchingArchive(modsDir, 'cobbleworkers-'),
-    findMatchingArchive(datapacksDir, 'COBBLEVERSE-DP-')
+    findMatchingArchive(modsDir, 'cobblemonraiddens-'),
+    findMatchingArchive(datapacksDir, 'COBBLEVERSE-DP-'),
+    findMatchingArchive(datapacksDir, 'COBBLEVERSE-Loot-DP-')
   ].filter(Boolean);
 
   console.log('Fontes encontradas (em ordem de sobrescrita, somente leitura):');
@@ -382,6 +485,7 @@ function main() {
   const speciesTraitsMap = {};
   const jobsById = {};
   const lootTablesById = {};
+  const raidBossesByKey = {};
 
   try {
     for (let i = 0; i < sources.length; i++) {
@@ -427,8 +531,21 @@ function main() {
         } catch {}
       }
 
+      const raidBossFiles = walkJsonFiles(layerDir, (p) =>
+        p.replace(/\\/g, '/').includes('/raid/boss/')
+      );
+      for (const f of raidBossFiles) {
+        try {
+          const key = path.basename(f, '.json');
+          const rb = JSON.parse(fs.readFileSync(f, 'utf-8'));
+          if (rb && rb.raid_tier) {
+            raidBossesByKey[key] = rb;
+          }
+        } catch {}
+      }
+
       console.log(
-        `  -> ${spawnFiles.length} spawns, ${speciesFiles.length} espécies, ${jobFiles.length} jobs processados.`
+        `  -> ${spawnFiles.length} spawns, ${speciesFiles.length} espécies, ${jobFiles.length} jobs, ${raidBossFiles.length} raid bosses.`
       );
     }
 
@@ -494,15 +611,19 @@ function main() {
     const dataDir = path.resolve(__dirname, '../public/data');
     fs.mkdirSync(dataDir, { recursive: true });
 
+    const raidsData = compileRaids(instanceDir, raidBossesByKey, lootTablesById, speciesTraitsMap);
+
     const spawnsOut = path.join(dataDir, 'cobblemon_spawns.json');
     const dropsOut = path.join(dataDir, 'cobblemon_drops.json');
     const lootOut = path.join(dataDir, 'cobblemon_item_loot.json');
     const workersOut = path.join(dataDir, 'cobbleworkers_data.json');
+    const raidsOut = path.join(dataDir, 'cobbleverse_raids.json');
 
     fs.writeFileSync(spawnsOut, JSON.stringify(compiledSpawns, null, 2), 'utf-8');
     fs.writeFileSync(dropsOut, JSON.stringify(dropsMap), 'utf-8');
     fs.writeFileSync(lootOut, JSON.stringify(itemLootMap), 'utf-8');
     fs.writeFileSync(workersOut, JSON.stringify(cobbleworkersData), 'utf-8');
+    fs.writeFileSync(raidsOut, JSON.stringify(raidsData), 'utf-8');
 
     console.log('\nCompilação Cobbleverse concluída!');
     console.log(`  Spawns salvos: ${Object.keys(compiledSpawns).length} espécies -> ${spawnsOut}`);
@@ -511,18 +632,33 @@ function main() {
     console.log(
       `  Cobbleworkers: ${cobbleworkersData.jobs.length} trabalhos, ${Object.keys(cobbleworkersData.pokemonJobs).length} Pokémon mapeados -> ${workersOut}`
     );
+    console.log(
+      `  Raids: ${raidsData.tiers.length} tiers, ${raidsData.bosses.length} bosses -> ${raidsOut}`
+    );
 
-    // Extract item icons for all referenced items from Cobblemon & Minecraft jars (read-only)
+    // Extract item icons for all referenced items from Cobblemon, Raids & Minecraft jars (read-only)
     const allItemIds = new Set(Object.keys(itemLootMap));
     for (const job of cobbleworkersData.jobs) {
       for (const li of job.lootItems) {
         allItemIds.add(li.item);
       }
     }
+    for (const t of raidsData.tiers) {
+      for (const li of t.lootItems) {
+        allItemIds.add(li.item);
+      }
+    }
+    for (const b of raidsData.bosses) {
+      for (const li of b.lootItems) {
+        allItemIds.add(li.item);
+      }
+    }
 
     const mcJar = 'D:\\.sklauncher\\versions\\1.21.1\\1.21.1.jar';
     const cobblemonJar = findMatchingArchive(modsDir, 'Cobblemon-fabric-');
-    const iconArchives = [cobblemonJar, fs.existsSync(mcJar) ? mcJar : null].filter(Boolean);
+    const raidJar = findMatchingArchive(modsDir, 'cobblemonraiddens-');
+    const megaJar = findMatchingArchive(modsDir, 'mega_showdown-');
+    const iconArchives = [cobblemonJar, raidJar, megaJar, fs.existsSync(mcJar) ? mcJar : null].filter(Boolean);
     const itemsOutDir = path.resolve(__dirname, '../public/items');
     fs.mkdirSync(itemsOutDir, { recursive: true });
 

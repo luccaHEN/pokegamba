@@ -277,9 +277,44 @@ export interface CobbleworkersData {
   pokemonNames?: Record<number, string>;
 }
 
+export interface RaidTierInfo {
+  id: string;
+  label: string;
+  bossLevel: number;
+  rewardLevel: number;
+  ivs: number;
+  haRate: number;
+  healthMultiplier: number;
+  multiplayerHealthMultiplier: number;
+  maxPlayers: number;
+  currency: number;
+  shinyRate: number;
+  lootItems: CobbleworkerLootItem[];
+}
+
+export interface RaidBossInfo {
+  id: string;
+  species: string;
+  pokemonId: number | null;
+  tier: string;
+  type: string;
+  feature: string;
+  weight: number;
+  moves: (string | string[])[];
+  lootTable: string | null;
+  lootItems: CobbleworkerLootItem[];
+}
+
+export interface CobbleverseRaidsData {
+  tiers: RaidTierInfo[];
+  bosses: RaidBossInfo[];
+  pokemonRaids: Record<number, RaidBossInfo[]>;
+}
+
 let dropsCache: Record<number, CobblemonPokemonDrops> | null = null;
 let itemLootCache: Record<string, CobblemonItemSource[]> | null = null;
 let cobbleworkersCache: CobbleworkersData | null = null;
+let raidsCache: CobbleverseRaidsData | null = null;
 
 export const cobblemonService = {
   async getSpawnData(pokemonId: number, pokemonName: string): Promise<CobblemonSpawnData | null> {
@@ -475,6 +510,41 @@ export const cobblemonService = {
         return job ? { job, reasons: e.reasons } : null;
       })
       .filter((x): x is { job: CobbleworkerJob; reasons: string[] } => x !== null);
+  },
+
+  async getRaidsData(): Promise<CobbleverseRaidsData | null> {
+    if (raidsCache) return raidsCache;
+    try {
+      if (typeof window !== 'undefined' && window.sessionStorage) {
+        const stored = window.sessionStorage.getItem('cobbleverse_1_8_4_raids_v1');
+        if (stored) {
+          raidsCache = JSON.parse(stored);
+          return raidsCache;
+        }
+      }
+
+      const res = await fetch('/data/cobbleverse_raids.json');
+      if (!res.ok) return null;
+      const data = await res.json();
+      raidsCache = data;
+
+      if (typeof window !== 'undefined' && window.sessionStorage) {
+        try {
+          window.sessionStorage.setItem('cobbleverse_1_8_4_raids_v1', JSON.stringify(data));
+        } catch {
+          // Ignore quota exceeded
+        }
+      }
+      return raidsCache;
+    } catch {
+      return null;
+    }
+  },
+
+  async getPokemonRaids(pokemonId: number): Promise<RaidBossInfo[]> {
+    const data = await this.getRaidsData();
+    if (!data) return [];
+    return data.pokemonRaids[pokemonId] || [];
   }
 };
 

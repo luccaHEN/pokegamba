@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect, lazy, Suspense } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Search, Filter, X, ArrowRight, Globe, Briefcase, Compass, Apple, Bone, Disc, Dna } from 'lucide-react';
+import { Search, Filter, X, ArrowRight, Globe, Briefcase, Swords, Compass, Apple, Bone, Disc, Dna, MapPin } from 'lucide-react';
 import { COBBLEMON_EVOLUTIONS } from '../data/evolutions';
 import type { EvolutionData } from '../data/evolutions';
 import { COBBLEMON_BERRIES } from '../data/berries';
@@ -12,6 +12,7 @@ import type { PokeBallData } from '../data/pokeballs';
 import { COBBLEMON_NATURES } from '../data/natures';
 import type { NatureData } from '../data/natures';
 import { ItemIcon } from '../components/ui/ItemIcon';
+import { BerryObtainModal } from '../components/guide/BerryObtainModal';
 
 const BiomeAtlasView = lazy(() =>
   import('../components/guide/BiomeAtlasView').then((m) => ({ default: m.BiomeAtlasView }))
@@ -23,9 +24,16 @@ const CobbleworkersGuideView = lazy(() =>
   }))
 );
 
+const RaidsGuideView = lazy(() =>
+  import('../components/guide/RaidsGuideView').then((m) => ({
+    default: m.RaidsGuideView
+  }))
+);
+
 export type GuideTab =
   | 'atlas'
   | 'cobbleworkers'
+  | 'raids'
   | 'evolutions'
   | 'berries'
   | 'fossils'
@@ -35,6 +43,7 @@ export type GuideTab =
 const VALID_TABS: GuideTab[] = [
   'atlas',
   'cobbleworkers',
+  'raids',
   'evolutions',
   'berries',
   'fossils',
@@ -45,6 +54,7 @@ const VALID_TABS: GuideTab[] = [
 const GUIDE_TAB_ITEMS: { id: GuideTab; label: string; icon: typeof Globe }[] = [
   { id: 'atlas', label: 'Biomas', icon: Globe },
   { id: 'cobbleworkers', label: 'Cobbleworkers', icon: Briefcase },
+  { id: 'raids', label: 'Raids', icon: Swords },
   { id: 'evolutions', label: 'Evoluções', icon: Compass },
   { id: 'berries', label: 'Bagas', icon: Apple },
   { id: 'fossils', label: 'Fósseis', icon: Bone },
@@ -71,6 +81,7 @@ export default function Guide() {
 
   // Berry filters
   const [berryCategoryFilter, setBerryCategoryFilter] = useState<'all' | 'cura' | 'status' | 'ev' | 'resistencia' | 'utilidade'>('all');
+  const [selectedBerryForObtain, setSelectedBerryForObtain] = useState<BerryData | null>(null);
 
   // Filtered Evolutions
   const filteredEvolutions = useMemo(() => {
@@ -171,7 +182,7 @@ export default function Guide() {
       </div>
 
       {/* Search and Filter Bar (only for traditional guide tabs) */}
-      {activeTab !== 'atlas' && activeTab !== 'cobbleworkers' && (
+      {activeTab !== 'atlas' && activeTab !== 'cobbleworkers' && activeTab !== 'raids' && (
         <div className="bg-cobble-900/80 backdrop-blur-md p-4 sm:p-5 rounded-2xl border border-cobble-700/80 shadow-lg space-y-4">
           <div className="flex flex-col md:flex-row items-center gap-4">
             {/* Search Input */}
@@ -272,6 +283,17 @@ export default function Guide() {
           }
         >
           <CobbleworkersGuideView />
+        </Suspense>
+      ) : activeTab === 'raids' ? (
+        /* ================= RAIDS TAB ================= */
+        <Suspense
+          fallback={
+            <div className="flex items-center justify-center min-h-[420px]">
+              <div className="w-8 h-8 border-4 border-fuchsia-400 border-t-transparent rounded-full animate-spin" />
+            </div>
+          }
+        >
+          <RaidsGuideView />
         </Suspense>
       ) : activeTab === 'evolutions' ? (
         /* ================= EVOLUTIONS TAB ================= */
@@ -400,10 +422,24 @@ export default function Guide() {
                     {/* Description */}
                     <p className="text-xs text-cobble-400 italic">{berry.description}</p>
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setSelectedBerryForObtain(berry)}
+                    className="mt-4 w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-cobble-950/90 hover:bg-yellow-500/15 border border-cobble-700/80 hover:border-yellow-400/60 text-xs font-bold text-yellow-300 transition-colors cursor-pointer"
+                  >
+                    <MapPin className="w-3.5 h-3.5" />
+                    Onde Obter
+                  </button>
                 </div>
               ))}
             </div>
           )}
+
+          <BerryObtainModal
+            berry={selectedBerryForObtain}
+            onClose={() => setSelectedBerryForObtain(null)}
+          />
         </div>
       ) : activeTab === 'fossils' ? (
         /* ================= FOSSILS TAB ================= */

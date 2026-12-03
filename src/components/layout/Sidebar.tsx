@@ -15,6 +15,7 @@ export const LOOT_CATEGORIES = [
 export const GUIDE_CATEGORIES = [
   { id: 'atlas', name: 'Biomas', icon: Globe },
   { id: 'cobbleworkers', name: 'Cobbleworkers', icon: Briefcase },
+  { id: 'raids', name: 'Raids', icon: Swords },
   { id: 'evolutions', name: 'Evoluções', icon: Compass },
   { id: 'berries', name: 'Bagas', icon: Apple },
   { id: 'fossils', name: 'Fósseis', icon: Bone },
@@ -526,7 +527,7 @@ export default function Sidebar() {
                     <span className="text-xs font-black text-yellow-400 flex items-center gap-1.5">
                       <Compass className="w-3.5 h-3.5" /> Guia Cobblemon
                     </span>
-                    <span className="text-[10px] text-cobble-400 font-mono">7 categorias</span>
+                    <span className="text-[10px] text-cobble-400 font-mono">8 categorias</span>
                   </div>
                   <div className="space-y-0.5">
                     {GUIDE_CATEGORIES.map(cat => {

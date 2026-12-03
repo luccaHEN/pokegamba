@@ -14,6 +14,7 @@ import { PokemonAbilities } from '../components/pokemon/PokemonAbilities';
 import { PokemonLearnset } from '../components/pokemon/PokemonLearnset';
 import { CobblemonSpawns } from '../components/pokemon/CobblemonSpawns';
 import { CobbleworkersJobs } from '../components/pokemon/CobbleworkersJobs';
+import { PokemonRaids } from '../components/pokemon/PokemonRaids';
 import { REGIONAL_OBTAIN_GUIDE } from '../data/regionalForms';
 import { COBBLEMON_NATURES } from '../data/natures';
 import { TYPE_CHART, getTypeEffectiveness } from '../utils/battleEngine';
@@ -391,6 +392,8 @@ export default function PokemonDetails() {
           {activeTab === 'overview' && (
             <div className="space-y-8 animate-in fade-in duration-200">
               <CobblemonSpawns pokemonId={pokemon.id} pokemonName={pokemon.name} />
+
+              <PokemonRaids pokemonId={pokemon.id} pokemonName={pokemon.name} />
 
               <div className="pt-6 border-t border-cobble-700/70">
                 <PokemonAbilities abilities={pokemon.abilities} />

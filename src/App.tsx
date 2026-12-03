@@ -31,6 +31,7 @@ function App() {
             <Route path="pokemon/:id" element={<PokemonDetails />} />
             <Route path="loot" element={<LootTable />} />
             <Route path="guia" element={<Guide />} />
+            <Route path="guide" element={<Guide />} />
             <Route path="arena" element={<Arena />} />
             <Route path="favoritos" element={<Favorites />} />
             <Route path="historico" element={<History />} />
