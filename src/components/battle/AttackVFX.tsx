@@ -101,34 +101,42 @@ export function AttackVFX({ event, stage, isPlayerAttacker }: AttackVFXProps) {
               transition={{ duration: 0.8, ease: 'easeOut' }}
               className="absolute -translate-x-1/2 -translate-y-1/2 z-40 text-center pointer-events-none select-none flex flex-col items-center gap-0.5"
             >
-              {/* Damage number */}
-              <div className="text-2xl sm:text-3xl font-black text-red-400 drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)] stroke-black tracking-tight font-mono">
-                -{event.damage} <span className="text-base text-red-300">HP</span>
-              </div>
+              {event.missed ? (
+                <div className="px-3 py-1 rounded-full bg-cobble-900/95 text-cobble-200 font-black text-sm sm:text-base shadow-lg border border-cobble-600 uppercase tracking-wider">
+                  ERROU!
+                </div>
+              ) : (
+                <>
+                  {/* Damage number */}
+                  <div className="text-2xl sm:text-3xl font-black text-red-400 drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)] stroke-black tracking-tight font-mono">
+                    -{event.damage} <span className="text-base text-red-300">HP</span>
+                  </div>
 
-              {/* Critical Hit Badge */}
-              {event.isCrit && (
-                <div className="px-2 py-0.5 rounded-full bg-yellow-500 text-cobble-950 font-black text-[10px] sm:text-xs shadow-lg uppercase tracking-wider animate-bounce flex items-center gap-1">
-                  <Zap className="w-3 h-3 fill-current" />
-                  CRÍTICO!
-                </div>
-              )}
+                  {/* Critical Hit Badge */}
+                  {event.isCrit && (
+                    <div className="px-2 py-0.5 rounded-full bg-yellow-500 text-cobble-950 font-black text-[10px] sm:text-xs shadow-lg uppercase tracking-wider animate-bounce flex items-center gap-1">
+                      <Zap className="w-3 h-3 fill-current" />
+                      CRÍTICO!
+                    </div>
+                  )}
 
-              {/* Type Effectiveness Alert */}
-              {event.effectiveness > 1 && (
-                <div className="px-2 py-0.5 rounded-full bg-orange-600/90 text-white font-black text-[9px] sm:text-[10px] shadow border border-orange-400 uppercase tracking-wider">
-                  Super Efetivo! (2x)
-                </div>
-              )}
-              {event.effectiveness > 0 && event.effectiveness < 1 && (
-                <div className="px-2 py-0.5 rounded-full bg-cobble-800/90 text-cobble-300 font-bold text-[9px] border border-cobble-600 uppercase tracking-wider">
-                  Pouco Efetivo...
-                </div>
-              )}
-              {event.effectiveness === 0 && (
-                <div className="px-2 py-0.5 rounded-full bg-cobble-900 text-cobble-400 font-bold text-[9px] border border-cobble-700 uppercase tracking-wider">
-                  Não teve efeito! (0x)
-                </div>
+                  {/* Type Effectiveness Alert */}
+                  {event.effectiveness > 1 && (
+                    <div className="px-2 py-0.5 rounded-full bg-orange-600/90 text-white font-black text-[9px] sm:text-[10px] shadow border border-orange-400 uppercase tracking-wider">
+                      Super Efetivo! (2x)
+                    </div>
+                  )}
+                  {event.effectiveness > 0 && event.effectiveness < 1 && (
+                    <div className="px-2 py-0.5 rounded-full bg-cobble-800/90 text-cobble-300 font-bold text-[9px] border border-cobble-600 uppercase tracking-wider">
+                      Pouco Efetivo...
+                    </div>
+                  )}
+                  {event.effectiveness === 0 && (
+                    <div className="px-2 py-0.5 rounded-full bg-cobble-900 text-cobble-400 font-bold text-[9px] border border-cobble-700 uppercase tracking-wider">
+                      Não teve efeito! (0x)
+                    </div>
+                  )}
+                </>
               )}
             </motion.div>
           </>

@@ -15,9 +15,11 @@ import {
   Flag,
   LogOut,
   Zap,
-  X
+  X,
+  Clock
 } from 'lucide-react';
 import { cn } from '../../utils/cn';
+import { getTypeEffectiveness } from '../../utils/battleEngine';
 import { AttackVFX } from './AttackVFX';
 
 interface BattleArenaProps {
@@ -44,6 +46,7 @@ interface BattleArenaProps {
   mustChooseSwitch?: boolean;
   opponentMustChooseSwitch?: boolean;
   onForcedSwitch?: (newIndex: number) => void;
+  turnTimeLeft?: number | null;
 }
 
 const TYPE_THEMES: Record<string, { border: string; bg: string; text: string; glow: string }> = {
@@ -93,6 +96,7 @@ export function BattleArena({
   mustChooseSwitch = false,
   opponentMustChooseSwitch = false,
   onForcedSwitch,
+  turnTimeLeft = null,
 }: BattleArenaProps) {
   const [showSwitchModal, setShowSwitchModal] = useState(false);
   const [showSurrenderModal, setShowSurrenderModal] = useState(false);
@@ -192,6 +196,13 @@ export function BattleArena({
     onSelectAction({ type: 'MOVE', moveIndex });
   };
 
+  const handleStruggleClick = () => {
+    if (isWaitingOpponent || isAnimating || isGameOver) return;
+    onSelectAction({ type: 'STRUGGLE' });
+  };
+
+  const hasAnyPp = activePlayerPoke?.moves.some((m) => (m.pp ?? 0) > 0) ?? false;
+
   const handleSwitchClick = (newIndex: number) => {
     if (isWaitingOpponent || isAnimating || isGameOver) return;
     if (newIndex === playerActiveIndex) return;
@@ -246,8 +257,22 @@ export function BattleArena({
           )}
         </div>
 
-        {/* Right: Actions (Surrender, Sair, Mobile Log/Chat Toggle) */}
+        {/* Right: Actions (Timer, Surrender, Sair, Mobile Log/Chat Toggle) */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {turnTimeLeft !== null && !isGameOver && (
+            <div
+              className={cn(
+                'px-2 py-0.5 rounded-lg border font-mono text-[11px] font-black flex items-center gap-1',
+                turnTimeLeft <= 10
+                  ? 'bg-red-500/20 border-red-500/60 text-red-300 animate-pulse'
+                  : 'bg-cobble-800/90 border-cobble-600 text-cobble-200'
+              )}
+              title="Tempo restante do turno"
+            >
+              <Clock className="w-3 h-3" />
+              <span>{turnTimeLeft}s</span>
+            </div>
+          )}
           {/* Mobile Log & Chat Button */}
           <button
             onClick={() => setShowMobilePanel(!showMobilePanel)}
@@ -622,44 +647,83 @@ export function BattleArena({
               <div className="w-full h-full grid grid-cols-12 gap-1.5 sm:gap-2 items-stretch">
                 {/* 4 Pokémon Attack Move Buttons (Spans 10 cols) */}
                 <div className="col-span-9 sm:col-span-10 grid grid-cols-2 sm:grid-cols-4 gap-1.5 sm:gap-2 h-full">
-                  {activePlayerPoke?.moves.map((move, index) => {
-                    const isOutOfPp = (move.pp ?? 0) <= 0;
-                    const isDisabled = isWaitingOpponent || isAnimating || activePlayerPoke.currentHp <= 0 || isOutOfPp;
-                    const theme = TYPE_THEMES[move.type.toLowerCase()] || TYPE_THEMES.normal;
+                  {!hasAnyPp && activePlayerPoke && activePlayerPoke.currentHp > 0 ? (
+                    <button
+                      disabled={isWaitingOpponent || isAnimating}
+                      onClick={handleStruggleClick}
+                      className={cn(
+                        'col-span-2 sm:col-span-4 p-2 rounded-xl border border-red-500/60 bg-gradient-to-br from-red-950/70 via-red-900/25 to-cobble-900/95 flex items-center justify-between text-left transition-all duration-150',
+                        isWaitingOpponent || isAnimating
+                          ? 'opacity-50 cursor-not-allowed'
+                          : 'hover:scale-[1.01] active:scale-95 shadow-md hover:shadow-red-500/25'
+                      )}
+                    >
+                      <div>
+                        <div className="text-sm font-black text-red-300">Struggle (Sem PP)</div>
+                        <div className="text-[10px] text-cobble-300">Ataque de emergência • Causa 25% de recuo</div>
+                      </div>
+                      <span className="text-xs font-mono font-bold text-red-400">Pod: 50</span>
+                    </button>
+                  ) : (
+                    activePlayerPoke?.moves.map((move, index) => {
+                      const isOutOfPp = (move.pp ?? 0) <= 0;
+                      const isDisabled = isWaitingOpponent || isAnimating || activePlayerPoke.currentHp <= 0 || isOutOfPp;
+                      const theme = TYPE_THEMES[move.type.toLowerCase()] || TYPE_THEMES.normal;
+                      const eff =
+                        activeOpponentPoke && move.damageClass !== 'status'
+                          ? getTypeEffectiveness(move.type, activeOpponentPoke.types)
+                          : 1;
 
-                    return (
-                      <button
-                        key={move.id}
-                        disabled={isDisabled}
-                        onClick={() => handleMoveClick(index)}
-                        className={cn(
-                          'p-1.5 sm:p-2 rounded-xl border flex flex-col justify-between text-left transition-all duration-150 relative overflow-hidden group select-none',
-                          theme.border,
-                          isDisabled
-                            ? 'bg-cobble-950/60 border-cobble-800 text-cobble-600 cursor-not-allowed opacity-50'
-                            : cn('bg-gradient-to-br', theme.bg, theme.glow, 'hover:scale-[1.02] active:scale-95 shadow-md')
-                        )}
-                        title={`${move.name} (${move.type.toUpperCase()}) • Poder: ${move.power || '-'} • Prec: ${move.accuracy || '-'}%`}
-                      >
-                        <div className="flex items-center justify-between w-full">
-                          <span className={cn(
-                            'text-xs sm:text-[13px] font-black capitalize truncate pr-1 group-hover:text-white transition-colors',
-                            isDisabled ? 'text-cobble-500' : theme.text
-                          )}>
-                            {move.name}
-                          </span>
-                          <PokemonTypeBadge type={move.type} className="text-[8px] px-1 py-0 shrink-0" />
-                        </div>
+                      return (
+                        <button
+                          key={move.id}
+                          disabled={isDisabled}
+                          onClick={() => handleMoveClick(index)}
+                          className={cn(
+                            'p-1.5 sm:p-2 rounded-xl border flex flex-col justify-between text-left transition-all duration-150 relative overflow-hidden group select-none',
+                            theme.border,
+                            isDisabled
+                              ? 'bg-cobble-950/60 border-cobble-800 text-cobble-600 cursor-not-allowed opacity-50'
+                              : cn('bg-gradient-to-br', theme.bg, theme.glow, 'hover:scale-[1.02] active:scale-95 shadow-md')
+                          )}
+                          title={`${move.name} (${move.type.toUpperCase()}) • Poder: ${move.power || '-'} • Prec: ${move.accuracy || '-'}%`}
+                        >
+                          <div className="flex items-center justify-between w-full">
+                            <span className={cn(
+                              'text-xs sm:text-[13px] font-black capitalize truncate pr-1 group-hover:text-white transition-colors',
+                              isDisabled ? 'text-cobble-500' : theme.text
+                            )}>
+                              {move.name}
+                            </span>
+                            <PokemonTypeBadge type={move.type} className="text-[8px] px-1 py-0 shrink-0" />
+                          </div>
 
-                        <div className="flex items-center justify-between text-[9px] sm:text-[10px] text-cobble-300 font-mono w-full">
-                          <span>Pod: {move.power || '-'}</span>
-                          <span className={cn('font-bold', isOutOfPp ? 'text-red-400 font-black' : 'text-cobble-300')}>
-                            PP: {move.pp}/{move.maxPp}
-                          </span>
-                        </div>
-                      </button>
-                    );
-                  })}
+                          <div className="flex items-center justify-between text-[9px] sm:text-[10px] text-cobble-300 font-mono w-full">
+                            <span className="flex items-center gap-1">
+                              <span>Pod: {move.power || '-'}</span>
+                              {eff !== 1 && (
+                                <span
+                                  className={cn(
+                                    'px-1 rounded font-black text-[8px] leading-tight',
+                                    eff > 1
+                                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                                      : eff === 0
+                                      ? 'bg-red-500/20 text-red-400 border border-red-500/40'
+                                      : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                                  )}
+                                >
+                                  {eff}x
+                                </span>
+                              )}
+                            </span>
+                            <span className={cn('font-bold', isOutOfPp ? 'text-red-400 font-black' : 'text-cobble-300')}>
+                              PP: {move.pp}/{move.maxPp}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
                 </div>
 
                 {/* Tactical Switch Button (Spans 3 cols on mobile, 2 cols on desktop) */}

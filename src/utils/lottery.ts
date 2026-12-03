@@ -93,30 +93,37 @@ export async function drawPokemon(
     let type2Ids: number[] | null = null;
     let genIds: number[] | null = null;
 
-    if (filters.type1 && filters.type1 !== 'all') {
-      const typeData = await pokeApi.get<any>(`/type/${filters.type1}`);
-      type1Ids = typeData.pokemon.map((p: any) => {
-        const urlParts = p.pokemon.url.split('/');
-        return parseInt(urlParts[urlParts.length - 2], 10);
-      });
-    }
-
-    if (filters.type2 && filters.type2 !== 'all' && filters.type2 !== 'none') {
-      const typeData = await pokeApi.get<any>(`/type/${filters.type2}`);
-      type2Ids = typeData.pokemon.map((p: any) => {
-        const urlParts = p.pokemon.url.split('/');
-        return parseInt(urlParts[urlParts.length - 2], 10);
-      });
-    }
-
     const selectedGens = (filters.generations && filters.generations.length > 0)
       ? filters.generations
       : (filters.generation && filters.generation > 0 ? [filters.generation] : []);
 
-    if (selectedGens.length > 0) {
-      const genResults = await Promise.all(
-        selectedGens.map(g => pokeApi.get<any>(`/generation/${g}`))
-      );
+    const [type1Data, type2Data, genResults] = await Promise.all([
+      filters.type1 && filters.type1 !== 'all'
+        ? pokeApi.get<any>(`/type/${filters.type1}`)
+        : Promise.resolve(null),
+      filters.type2 && filters.type2 !== 'all' && filters.type2 !== 'none'
+        ? pokeApi.get<any>(`/type/${filters.type2}`)
+        : Promise.resolve(null),
+      selectedGens.length > 0
+        ? Promise.all(selectedGens.map(g => pokeApi.get<any>(`/generation/${g}`)))
+        : Promise.resolve([])
+    ]);
+
+    if (type1Data) {
+      type1Ids = type1Data.pokemon.map((p: any) => {
+        const urlParts = p.pokemon.url.split('/');
+        return parseInt(urlParts[urlParts.length - 2], 10);
+      });
+    }
+
+    if (type2Data) {
+      type2Ids = type2Data.pokemon.map((p: any) => {
+        const urlParts = p.pokemon.url.split('/');
+        return parseInt(urlParts[urlParts.length - 2], 10);
+      });
+    }
+
+    if (genResults.length > 0) {
       const combined = new Set<number>();
       for (const genData of genResults) {
         if (genData?.pokemon_species) {
@@ -154,7 +161,18 @@ export async function drawPokemon(
       possibleIds = possibleIds.filter(id => MYTHICAL_IDS.includes(id));
     } else if (filters.rarity === 'normal') {
       possibleIds = possibleIds.filter(id => !LEGENDARY_IDS.includes(id) && !MYTHICAL_IDS.includes(id));
+    } else {
+      if (!allowLegendary) {
+        possibleIds = possibleIds.filter(id => !LEGENDARY_IDS.includes(id));
+      }
+      if (!allowMythical) {
+        possibleIds = possibleIds.filter(id => !MYTHICAL_IDS.includes(id));
+      }
     }
+
+    const needsSpeciesCheck =
+      (filters.evolution && filters.evolution !== 'all') ||
+      excludeEvolutionChainUrls.length > 0;
 
     // Filter out mega evolutions, g-max, and special forms (IDs > 10000), and already drawn IDs
     possibleIds = possibleIds.filter(id => id <= 10000 && !excludeIds.includes(id));
@@ -171,7 +189,9 @@ export async function drawPokemon(
       const randomIndex = Math.floor(Math.random() * possibleIds.length);
       const chosenId = possibleIds[randomIndex];
       
-      const pokemon = await pokeApi.getPokemon(chosenId);
+      const [pokemon, species] = needsSpeciesCheck
+        ? await Promise.all([pokeApi.getPokemon(chosenId), pokeApi.getPokemonSpecies(chosenId)])
+        : [await pokeApi.getPokemon(chosenId), null];
       
       // If user wants ONLY one type
       if (filters.type2 === 'none' && pokemon.types.length > 1) {
@@ -187,7 +207,9 @@ export async function drawPokemon(
         }
       }
 
-      const species = await pokeApi.getPokemonSpecies(chosenId);
+      if (!species) {
+        return pokemon;
+      }
 
       // Evolution chain exclusion check
       if (excludeEvolutionChainUrls.length > 0 && species.evolution_chain?.url) {

@@ -2,7 +2,7 @@ import { useState, useMemo, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { 
   Dices, Filter, Settings2, Sparkles, RefreshCw, History as HistoryIcon, 
-  Users, Plus, X, Share2, Check, Zap, Shuffle, Image as ImageIcon, Crown, AlertTriangle, BookOpen, Volume2, VolumeX, Scale
+  Users, Plus, X, Share2, Check, Zap, Image as ImageIcon, Crown, AlertTriangle, BookOpen, Volume2, VolumeX, Scale
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Button } from '../components/ui/Button';
@@ -32,8 +32,9 @@ const TYPES = ['all', 'normal', 'fire', 'water', 'grass', 'electric', 'ice', 'fi
 export default function Lottery() {
   const navigate = useNavigate();
 
-  // Mode selection: Unified tabs (Custom, Quick, Type, Starters Draft)
-  const [lotteryTab, setLotteryTab] = useLocalStorage<'custom' | 'quick' | 'type' | 'starters'>('cobblemon-lottery-tab', 'custom');
+  // Mode selection: Unified 3 tabs (Custom, Type, Starters Draft)
+  const [rawLotteryTab, setLotteryTab] = useLocalStorage<'custom' | 'quick' | 'type' | 'starters'>('cobblemon-lottery-tab', 'custom');
+  const lotteryTab: 'custom' | 'type' | 'starters' = rawLotteryTab === 'quick' ? 'custom' : rawLotteryTab;
 
   // Tab 4: Starters Draft State (27 Starters with 0 repeats rule)
   const [claimedStarters, setClaimedStarters] = useLocalStorage<Record<number, string>>('cobblemon-claimed-starters', {});
@@ -130,12 +131,7 @@ export default function Lottery() {
     uniqueEvolutions: true
   });
 
-  // Tab 2: Quick Random Team State
-  const [quickQty, setQuickQty] = useState(6);
-  const [quickLegendaries, setQuickLegendaries] = useState(false);
-  const [quickEvolution, setQuickEvolution] = useState<'all' | '1' | '2' | '3'>('all');
-
-  // Tab 3: Type Roulette State
+  // Tab 2: Type Roulette State
   const [drawnType, setDrawnType] = useState<string | null>(null);
   const [isDrawingType, setIsDrawingType] = useState(false);
 
@@ -332,66 +328,102 @@ export default function Lottery() {
         targetGensPerSlot = allocations.sort(() => Math.random() - 0.5);
       }
 
-      for (let i = 0; i < activeQty; i++) {
-        try {
-          const excludeTypes = activeFilters.uniqueTypes ? drawnTypes : [];
-          const slotGen = targetGensPerSlot[i] || null;
-          const currentSlotFilters: LotteryFilters = slotGen
-            ? { ...activeFilters, generation: slotGen, generations: [slotGen] }
-            : activeFilters;
-
-          let p: Pokemon;
+      if (!activeFilters.uniqueTypes && !isUniqueEvolutions && activeQty > 1) {
+        // Fast parallel draw when unique-type/evolution chaining isn't required
+        const parallelResults = await Promise.all(
+          Array.from({ length: activeQty }, async (_, i) => {
+            const slotGen = targetGensPerSlot[i] || null;
+            const currentSlotFilters: LotteryFilters = slotGen
+              ? { ...activeFilters, generation: slotGen, generations: [slotGen] }
+              : activeFilters;
+            try {
+              return await drawPokemon(currentSlotFilters, allowLegendary, allowMythical, drawnIds, [], []);
+            } catch (slotErr) {
+              if (slotGen) {
+                return await drawPokemon(activeFilters, allowLegendary, allowMythical, drawnIds, [], []);
+              }
+              throw slotErr;
+            }
+          })
+        );
+        for (const p of parallelResults) {
+          if (!drawnIds.includes(p.id)) {
+            drawnPokemon.push(p);
+            drawnIds.push(p.id);
+          } else {
+            try {
+              const fallback = await drawPokemon(activeFilters, allowLegendary, allowMythical, drawnIds, [], []);
+              drawnPokemon.push(fallback);
+              drawnIds.push(fallback.id);
+            } catch {
+              drawnPokemon.push(p);
+            }
+          }
+        }
+      } else {
+        for (let i = 0; i < activeQty; i++) {
           try {
-            p = await drawPokemon(
-              currentSlotFilters, 
-              allowLegendary, 
-              allowMythical, 
-              drawnIds, 
-              excludeTypes,
-              drawnEvolutionChainUrls
-            );
-          } catch (slotErr) {
-            if (slotGen) {
+            const excludeTypes = activeFilters.uniqueTypes ? drawnTypes : [];
+            const slotGen = targetGensPerSlot[i] || null;
+            const currentSlotFilters: LotteryFilters = slotGen
+              ? { ...activeFilters, generation: slotGen, generations: [slotGen] }
+              : activeFilters;
+
+            let p: Pokemon;
+            try {
               p = await drawPokemon(
-                activeFilters, 
+                currentSlotFilters, 
                 allowLegendary, 
                 allowMythical, 
                 drawnIds, 
                 excludeTypes,
                 drawnEvolutionChainUrls
               );
-            } else {
-              throw slotErr;
-            }
-          }
-          drawnPokemon.push(p);
-          drawnIds.push(p.id);
-
-          if (isUniqueEvolutions) {
-            try {
-              const familyIds = await getEvolutionFamilyIds(p.id);
-              familyIds.forEach(id => {
-                if (!drawnIds.includes(id)) {
-                  drawnIds.push(id);
-                }
-              });
-              const species = await pokeApi.getPokemonSpecies(p.id);
-              if (species.evolution_chain?.url && !drawnEvolutionChainUrls.includes(species.evolution_chain.url)) {
-                drawnEvolutionChainUrls.push(species.evolution_chain.url);
+            } catch (slotErr) {
+              if (slotGen) {
+                p = await drawPokemon(
+                  activeFilters, 
+                  allowLegendary, 
+                  allowMythical, 
+                  drawnIds, 
+                  excludeTypes,
+                  drawnEvolutionChainUrls
+                );
+              } else {
+                throw slotErr;
               }
-            } catch (err) {
-              console.warn("Não foi possível registrar cadeia evolutiva para exclusão:", err);
             }
-          }
+            drawnPokemon.push(p);
+            drawnIds.push(p.id);
 
-          p.types.forEach(t => {
-            if (!drawnTypes.includes(t.type.name)) {
-              drawnTypes.push(t.type.name);
+            if (isUniqueEvolutions) {
+              try {
+                const [familyIds, species] = await Promise.all([
+                  getEvolutionFamilyIds(p.id),
+                  pokeApi.getPokemonSpecies(p.id)
+                ]);
+                familyIds.forEach(id => {
+                  if (!drawnIds.includes(id)) {
+                    drawnIds.push(id);
+                  }
+                });
+                if (species.evolution_chain?.url && !drawnEvolutionChainUrls.includes(species.evolution_chain.url)) {
+                  drawnEvolutionChainUrls.push(species.evolution_chain.url);
+                }
+              } catch (err) {
+                console.warn("Não foi possível registrar cadeia evolutiva para exclusão:", err);
+              }
             }
-          });
-        } catch (e) {
-          console.warn("Não foi possível sortear mais Pokémon para os filtros atuais.");
-          break;
+
+            p.types.forEach(t => {
+              if (!drawnTypes.includes(t.type.name)) {
+                drawnTypes.push(t.type.name);
+              }
+            });
+          } catch (e) {
+            console.warn("Não foi possível sortear mais Pokémon para os filtros atuais.");
+            break;
+          }
         }
       }
 
@@ -400,7 +432,7 @@ export default function Lottery() {
       }
       
       setDrawingQueue(drawnPokemon);
-      await new Promise(resolve => setTimeout(resolve, 900));
+      await new Promise(resolve => setTimeout(resolve, 300));
       
       setResults(drawnPokemon);
       
@@ -439,23 +471,6 @@ export default function Lottery() {
       setIsDrawing(false);
       setDrawingQueue([]);
     }
-  };
-
-  // Quick Random Draw Handler
-  const handleQuickDraw = () => {
-    const quickFilters: LotteryFilters = {
-      type1: 'all',
-      type2: 'all',
-      generation: 0,
-      rarity: quickLegendaries ? 'all' : 'normal',
-      evolution: quickEvolution,
-      allowLegendary: quickLegendaries,
-      allowMythical: quickLegendaries,
-      uniqueTypes: true,
-      uniqueEvolutions: true
-    };
-
-    handleDraw(quickQty, quickFilters);
   };
 
   // Draw Pokemons of Drawn Type
@@ -675,17 +690,18 @@ export default function Lottery() {
       const updatedClaimed = { ...claimedStarters };
       const owners: string[] = [];
 
-      for (let i = 0; i < pendingParticipants.length; i++) {
-        const participant = pendingParticipants[i];
-        const starter = chosenDefs[i];
-        updatedClaimed[starter.id] = participant;
-        owners.push(participant);
-        const p = await pokeApi.getPokemon(starter.id);
-        drawnPokemons.push(p);
-      }
+      const fetched = await Promise.all(
+        pendingParticipants.map((participant, i) => {
+          const starter = chosenDefs[i];
+          updatedClaimed[starter.id] = participant;
+          owners.push(participant);
+          return pokeApi.getPokemon(starter.id);
+        })
+      );
+      drawnPokemons.push(...fetched);
 
       setDrawingQueue(drawnPokemons);
-      await new Promise(r => setTimeout(r, 2200));
+      await new Promise(r => setTimeout(r, 1000));
 
       setClaimedStarters(updatedClaimed);
       setResults(drawnPokemons);
@@ -736,8 +752,6 @@ export default function Lottery() {
       handleDrawStarter();
     } else if (lotteryTab === 'custom') {
       handleDraw();
-    } else if (lotteryTab === 'quick') {
-      handleQuickDraw();
     } else if (lotteryTab === 'type') {
       if (drawnType && !isDrawingType) {
         handleDrawFromRouletteType();
@@ -965,13 +979,40 @@ export default function Lottery() {
         )}
       </AnimatePresence>
 
+      {/* Top Mode Tabs Bar */}
+      <div className="bg-cobble-900/85 backdrop-blur-md p-1.5 rounded-2xl border border-cobble-700/80 shadow-lg flex flex-wrap gap-1.5 relative z-10">
+        {[
+          { id: 'custom' as const, label: 'Sorteio Normal', icon: Settings2, activeClass: 'bg-blue-500/15 border-blue-400/60 text-blue-300' },
+          { id: 'type' as const, label: 'Por Tipo', icon: Sparkles, activeClass: 'bg-yellow-500/15 border-yellow-400/60 text-yellow-300' },
+          { id: 'starters' as const, label: 'Draft de Iniciais', icon: Crown, activeClass: 'bg-emerald-500/15 border-emerald-400/60 text-emerald-300' }
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const isActive = lotteryTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              onClick={() => setLotteryTab(tab.id)}
+              className={cn(
+                'flex-1 min-w-[130px] py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all border cursor-pointer',
+                isActive
+                  ? cn(tab.activeClass, 'shadow-sm')
+                  : 'border-transparent text-cobble-300 hover:text-white hover:bg-cobble-800/70'
+              )}
+            >
+              <Icon className={cn('w-4 h-4 shrink-0', tab.id === 'starters' && isActive ? 'text-yellow-400' : '')} />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 relative z-10 items-stretch">
         
         {/* LEFT COLUMN: Clean Control Panel */}
         <div className="lg:col-span-5 xl:col-span-4 flex flex-col gap-4">
           
           {/* 1. CLEAN COMPACT TRAINERS CARD */}
-          <div className="bg-cobble-800/90 rounded-2xl border border-cobble-700/80 p-4 shadow-xl flex flex-col">
+          <div className="bg-cobble-900/85 backdrop-blur-md rounded-2xl border border-cobble-700/80 p-4 shadow-xl flex flex-col">
             <div className="flex items-center justify-between mb-3 border-b border-cobble-700/80 pb-2">
               <h2 className="text-sm font-black text-white flex items-center">
                 <Users className="w-4 h-4 mr-1.5 text-yellow-400" /> Treinadores ({participants.length})
@@ -1043,7 +1084,7 @@ export default function Lottery() {
             )}
 
             {/* Input to add trainer */}
-            <div className="flex gap-1.5 mb-2">
+            <div className="flex gap-2 mb-2.5">
               <input
                 type="text"
                 placeholder="Adicionar treinador..."
@@ -1055,27 +1096,27 @@ export default function Lottery() {
                     handleAddParticipant();
                   }
                 }}
-                className="flex-1 min-w-0 bg-black/40 border-2 border-cobble-700 px-2.5 py-1.5 text-xs text-white placeholder-cobble-400 outline-none focus:border-yellow-400 font-bold shadow-inner"
+                className="flex-1 min-w-0 bg-cobble-950/80 border border-cobble-700 rounded-xl px-3 py-2 text-xs text-white placeholder-cobble-400 outline-none focus:border-yellow-400 font-semibold shadow-inner"
               />
               <button
                 onClick={handleAddParticipant}
-                className="bg-yellow-500 hover:bg-yellow-400 text-slate-950 px-2.5 py-1.5 font-black text-xs border-2 border-yellow-600 transition-colors shadow-md flex items-center justify-center active:scale-95 cursor-pointer"
+                className="bg-yellow-500 hover:bg-yellow-400 text-slate-950 px-3 py-2 rounded-xl font-black text-xs border border-yellow-400 transition-colors shadow-md flex items-center justify-center active:scale-95 cursor-pointer"
                 title="Adicionar treinador"
               >
-                <Plus className="w-3.5 h-3.5" />
+                <Plus className="w-4 h-4" />
               </button>
             </div>
 
             {participants.length > 0 ? (
-              <div className="flex flex-wrap gap-1 max-h-16 overflow-y-auto pr-1 custom-scrollbar">
+              <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto pr-1 custom-scrollbar">
                 {participants.length > 1 && (
                   <button
                     onClick={() => setSelectedTrainer('all')}
                     className={cn(
-                      "inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold transition-all border cursor-pointer",
+                      "inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all border cursor-pointer",
                       activeSelectedTrainer === 'all'
-                        ? "bg-yellow-500 text-slate-950 border-yellow-400 font-black shadow-sm ring-1 ring-yellow-400"
-                        : "bg-cobble-900 border-cobble-700 text-cobble-300 hover:text-white hover:border-cobble-500"
+                        ? "bg-yellow-500 text-slate-950 border-yellow-400 font-black shadow-sm"
+                        : "bg-cobble-950/70 border-cobble-700 text-cobble-300 hover:text-white hover:border-cobble-500"
                     )}
                     title="Distribuir os Pokémon sorteados entre todos os treinadores"
                   >
@@ -1089,10 +1130,10 @@ export default function Lottery() {
                       key={`${name}-${i}`}
                       onClick={() => setSelectedTrainer(name)}
                       className={cn(
-                        "inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold transition-all border cursor-pointer select-none",
+                        "inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all border cursor-pointer select-none",
                         isSelected
-                          ? "bg-yellow-500/20 border-yellow-400 text-yellow-300 font-black shadow-sm ring-1 ring-yellow-400"
-                          : "bg-cobble-900 border-yellow-500/30 text-yellow-300/80 hover:border-yellow-400 hover:text-yellow-200"
+                          ? "bg-yellow-500/20 border-yellow-400 text-yellow-300 font-black shadow-sm"
+                          : "bg-cobble-950/70 border-cobble-700 text-cobble-200 hover:border-yellow-400/60 hover:text-yellow-200"
                       )}
                       title={`Clique para sortear para ${name}`}
                     >
@@ -1119,56 +1160,8 @@ export default function Lottery() {
             )}
           </div>
 
-          {/* 2. UNIFIED LOTTERY MODES CARD */}
-          <div className="bg-cobble-800 border-4 border-cobble-700 p-3.5 shadow-xl flex flex-col h-fit">
-            
-            {/* Unified Mode Tabs Header */}
-            <div className="flex border-b-2 border-cobble-700 bg-cobble-900/60 p-1 gap-1 mb-3">
-              <button
-                onClick={() => setLotteryTab('custom')}
-                className={cn(
-                  "flex-1 py-1.5 px-1 text-[11px] font-black flex items-center justify-center gap-1 transition-all border-2",
-                  lotteryTab === 'custom'
-                    ? "bg-cobble-800 border-blue-500 text-blue-300 shadow-md"
-                    : "border-transparent text-cobble-400 hover:text-white hover:bg-cobble-800/50"
-                )}
-              >
-                <Settings2 className="w-3.5 h-3.5" /> Normal
-              </button>
-              <button
-                onClick={() => setLotteryTab('quick')}
-                className={cn(
-                  "flex-1 py-1.5 px-1 text-[11px] font-black flex items-center justify-center gap-1 transition-all border-2",
-                  lotteryTab === 'quick'
-                    ? "bg-cobble-800 border-purple-500 text-purple-300 shadow-md"
-                    : "border-transparent text-cobble-400 hover:text-white hover:bg-cobble-800/50"
-                )}
-              >
-                <Shuffle className="w-3.5 h-3.5" /> Rápido
-              </button>
-              <button
-                onClick={() => setLotteryTab('type')}
-                className={cn(
-                  "flex-1 py-1.5 px-1 text-[11px] font-black flex items-center justify-center gap-1 transition-all border-2",
-                  lotteryTab === 'type'
-                    ? "bg-cobble-800 border-yellow-500 text-yellow-300 shadow-md"
-                    : "border-transparent text-cobble-400 hover:text-white hover:bg-cobble-800/50"
-                )}
-              >
-                <Sparkles className="w-3.5 h-3.5" /> Tipo
-              </button>
-              <button
-                onClick={() => setLotteryTab('starters')}
-                className={cn(
-                  "flex-1 py-1.5 px-1 text-[11px] font-black flex items-center justify-center gap-1 transition-all border-2",
-                  lotteryTab === 'starters'
-                    ? "bg-cobble-800 border-emerald-500 text-emerald-300 shadow-md"
-                    : "border-transparent text-cobble-400 hover:text-white hover:bg-cobble-800/50"
-                )}
-              >
-                <Crown className="w-3.5 h-3.5 text-yellow-400" /> Iniciais
-              </button>
-            </div>
+          {/* 2. FILTERS & ACTION CARD */}
+          <div className="bg-cobble-900/85 backdrop-blur-md rounded-2xl border border-cobble-700/80 p-4 shadow-xl flex flex-col h-fit">
 
             {/* TAB CONTENT 1: CUSTOM LOTTERY */}
             {lotteryTab === 'custom' && (
@@ -1368,82 +1361,14 @@ export default function Lottery() {
               </div>
             )}
 
-            {/* TAB CONTENT 2: QUICK RANDOM TEAM */}
-            {lotteryTab === 'quick' && (
-              <div className="space-y-3 animate-in fade-in duration-200">
-                <div className="p-2.5 bg-purple-950/30 border border-purple-500/30 text-purple-200 text-xs">
-                  ⚡ Sorteio rápido e balanceado para desafios, Nuzlocke ou times de Cobblemon.
-                </div>
-
-                <div className="bg-black/30 p-2.5 border-2 border-cobble-700">
-                  <h3 className="font-bold text-xs text-slate-200 mb-2 tracking-widest uppercase">
-                    Tamanho da Equipe
-                  </h3>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {[1, 3, 6].map(num => (
-                      <button
-                        key={num}
-                        onClick={() => setQuickQty(num)}
-                        className={cn(
-                          "py-2 font-black text-xs border-2 transition-all",
-                          quickQty === num 
-                            ? "bg-purple-600 border-purple-400 text-white shadow-md" 
-                            : "bg-cobble-900 border-cobble-700 text-cobble-300 hover:text-white"
-                        )}
-                      >
-                        {num === 6 ? 'Time (6)' : `${num} Pokémon`}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="bg-black/30 p-2.5 border-2 border-cobble-700">
-                  <h3 className="font-bold text-xs text-slate-200 mb-1.5 tracking-widest uppercase">
-                    Estágio de Evolução
-                  </h3>
-                  <select
-                    value={quickEvolution}
-                    onChange={(e) => setQuickEvolution(e.target.value as any)}
-                    className="w-full bg-cobble-800 border-2 border-cobble-700 p-1.5 text-white outline-none font-bold text-xs cursor-pointer appearance-none"
-                  >
-                    <option value="all">Qualquer Estágio (Misto)</option>
-                    <option value="1">Apenas Base (Estágio 1)</option>
-                    <option value="2">Apenas Estágio 2</option>
-                    <option value="3">Apenas Estágio 3 (Final)</option>
-                  </select>
-                </div>
-
-                {/* Quick Legendaries Toggle */}
-                <div 
-                  onClick={() => setQuickLegendaries(!quickLegendaries)}
-                  className="bg-black/30 p-2.5 border-2 border-cobble-700 flex items-center justify-between cursor-pointer hover:border-purple-500/70 transition-colors"
-                >
-                  <div>
-                    <h3 className="font-black text-xs text-purple-300 flex items-center tracking-wider">
-                      <Sparkles className="w-3.5 h-3.5 mr-1 text-purple-400" /> Incluir Lendários / Míticos
-                    </h3>
-                    <p className="text-[10px] text-cobble-400">{quickLegendaries ? 'Lendários liberados' : 'Apenas Pokémon normais'}</p>
-                  </div>
-                  <div className={cn(
-                    "w-10 h-5 flex items-center p-0.5 border-2 transition-all",
-                    quickLegendaries ? "bg-purple-600 border-purple-400 justify-end" : "bg-cobble-900 border-cobble-700 justify-start"
-                  )}>
-                    <div className={cn("w-3 h-3 shadow-md", quickLegendaries ? "bg-white" : "bg-cobble-500")} />
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* TAB CONTENT 3: TYPE ROULETTE */}
+            {/* TAB CONTENT 2: TYPE ROULETTE */}
             {lotteryTab === 'type' && (
-              <div className="space-y-4 animate-in fade-in duration-200">
-                <div className="p-2.5 bg-yellow-950/30 border border-yellow-500/30 text-yellow-200 text-xs">
-                  🔮 Gire a roleta para o destino escolher um Tipo elemental para sua jornada!
+              <div className="space-y-3 animate-in fade-in duration-200">
+                <div className="p-3 rounded-xl bg-yellow-500/10 border border-yellow-500/30 text-yellow-200 text-xs leading-relaxed">
+                  Gire a roleta para o destino escolher um Tipo elemental e sortear Pokémon desse tipo.
                 </div>
 
-                <div className="bg-black/40 border-4 border-cobble-700 p-4 flex flex-col items-center justify-center min-h-[140px] text-center relative overflow-hidden">
-                  <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-blue-500 via-yellow-500 to-purple-500"></div>
-                  
+                <div className="bg-cobble-950/60 border border-cobble-700/80 rounded-xl p-5 flex flex-col items-center justify-center min-h-[140px] text-center relative overflow-hidden">
                   {drawnType ? (
                     <div className={cn("transform transition-all", isDrawingType ? "scale-110 blur-[1px] opacity-70" : "scale-125")}>
                       <PokemonTypeBadge type={drawnType} />
@@ -1457,8 +1382,8 @@ export default function Lottery() {
                       <p className="text-xs font-bold text-cobble-300">
                         Nenhum tipo sorteado ainda.
                       </p>
-                      <p className="text-[10px] text-cobble-400 mt-1">
-                        Clique abaixo para girar a roleta elemental!
+                      <p className="text-[11px] text-cobble-400 mt-1">
+                        Clique abaixo para girar a roleta elemental.
                       </p>
                     </div>
                   )}
@@ -1468,7 +1393,7 @@ export default function Lottery() {
                   <Button 
                     onClick={handleDrawType} 
                     disabled={isDrawingType}
-                    className="w-full !bg-blue-600 hover:!bg-blue-500 text-white font-black text-sm py-3"
+                    className="w-full !bg-blue-600 hover:!bg-blue-500 text-white font-bold text-sm py-3 rounded-xl"
                   >
                     <RefreshCw className={cn("w-4 h-4 mr-2", isDrawingType && "animate-spin")} /> 
                     {isDrawingType ? 'Sorteando Tipo...' : drawnType ? 'Sortear Outro Tipo' : 'Girar Roleta de Tipo'}
@@ -1478,45 +1403,27 @@ export default function Lottery() {
                     <Button 
                       onClick={handleDrawFromRouletteType}
                       disabled={isDrawing}
-                      className="w-full !bg-yellow-500 hover:!bg-yellow-400 !text-slate-950 font-black text-sm py-3 border-2 border-yellow-600"
+                      className="w-full !bg-yellow-500 hover:!bg-yellow-400 !text-slate-950 font-black text-sm py-3 rounded-xl"
                     >
-                      <Zap className="w-4 h-4 mr-2" /> Sortear Pokémon deste Tipo ({formatPokemonType(drawnType).toUpperCase()})
+                      <Zap className="w-4 h-4 mr-2" /> Sortear Pokémon ({formatPokemonType(drawnType)})
                     </Button>
                   )}
                 </div>
               </div>
             )}
 
-            {/* TAB CONTENT 4: STARTERS DRAFT */}
+            {/* TAB CONTENT 3: STARTERS DRAFT */}
             {lotteryTab === 'starters' && (
-              <div className="space-y-2.5 animate-in fade-in duration-200">
-                {/* Roleta de Ordem Banner Button */}
-                <button
-                  onClick={() => setIsTrainerWheelOpen(true)}
-                  className="w-full py-2 px-3 bg-gradient-to-r from-yellow-500/20 via-amber-500/30 to-yellow-500/20 hover:from-yellow-500/30 hover:to-amber-500/40 border-2 border-yellow-500/70 rounded-xl flex items-center justify-between text-xs font-black text-yellow-300 transition-all shadow-md cursor-pointer group active:scale-[0.98]"
-                  title="Abrir a roleta circular estilo SpinTheWheel para sortear a ordem dos treinadores"
-                >
-                  <div className="flex items-center gap-2">
-                    <span className="text-xl group-hover:scale-110 transition-transform">🎡</span>
-                    <div className="text-left">
-                      <span className="block leading-tight text-white font-black">Roleta de Ordem dos Treinadores</span>
-                      <span className="text-[10px] text-yellow-400 font-bold">
-                        {draftOrder.length > 0 
-                          ? `${draftOrder.length}/${participants.length} na ordem definida` 
-                          : 'Sorteie quem escolhe o inicial 1º, 2º, 3º...'}
-                      </span>
-                    </div>
-                  </div>
-                  <span className="bg-yellow-500 text-slate-950 font-black text-[10px] px-2.5 py-1 rounded-lg shadow uppercase">
-                    {draftOrder.length > 0 ? 'Ver Ordem' : 'Girar Roleta'}
-                  </span>
-                </button>
+              <div className="space-y-3 animate-in fade-in duration-200">
+                <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-200 text-xs leading-relaxed">
+                  Draft exclusivo dos 27 Pokémon iniciais (Gen 1 a 9), sem repetições entre treinadores.
+                </div>
 
                 {/* Header Stats */}
-                <div className="bg-black/30 p-2.5 border-2 border-cobble-700">
+                <div className="bg-cobble-950/60 p-3 rounded-xl border border-cobble-700/80">
                   <div className="flex items-center justify-between mb-1 gap-1">
-                    <span className="text-xs font-bold text-slate-200 flex items-center gap-1 truncate">
-                      <Sparkles className="w-3.5 h-3.5 text-yellow-400 shrink-0" /> Draft 27 Iniciais
+                    <span className="text-xs font-bold text-slate-200 flex items-center gap-1.5 truncate">
+                      <Crown className="w-3.5 h-3.5 text-yellow-400 shrink-0" /> Draft 27 Iniciais
                     </span>
                     <div className="flex items-center gap-1.5 shrink-0">
                       {/* Pokemon Voices Mute Toggle Button */}
@@ -1524,7 +1431,7 @@ export default function Lottery() {
                         type="button"
                         onClick={handleToggleVoiceMute}
                         className={cn(
-                          "px-2 py-0.5 rounded text-[10px] font-bold border flex items-center gap-1 cursor-pointer transition-colors shadow-sm",
+                          "px-2 py-0.5 rounded-lg text-[10px] font-bold border flex items-center gap-1 cursor-pointer transition-colors",
                           voiceMuted
                             ? "bg-red-950/70 text-red-300 border-red-500/50 hover:bg-red-900/80"
                             : "bg-cobble-800 text-cobble-300 border-cobble-600 hover:text-white"
@@ -1534,17 +1441,17 @@ export default function Lottery() {
                         {voiceMuted ? (
                           <>
                             <VolumeX className="w-3 h-3 text-red-400" />
-                            <span>Vozes: Mudo</span>
+                            <span>Mudo</span>
                           </>
                         ) : (
                           <>
                             <Volume2 className="w-3 h-3 text-emerald-400" />
-                            <span>Vozes: Ativas</span>
+                            <span>Vozes</span>
                           </>
                         )}
                       </button>
 
-                      <span className="text-xs bg-emerald-500/20 text-emerald-300 font-bold px-2 py-0.5 rounded border border-emerald-500/40">
+                      <span className="text-xs bg-emerald-500/20 text-emerald-300 font-bold px-2 py-0.5 rounded-lg border border-emerald-500/40">
                         {27 - Object.keys(claimedStarters).length}/27 Disp.
                       </span>
                     </div>
@@ -1705,7 +1612,7 @@ export default function Lottery() {
               <span className="w-2 h-2 rounded-full bg-green-400 animate-pulse"></span>
               <span className="text-cobble-300">Modo:</span>
               <span className="text-yellow-400 uppercase font-black">
-                {lotteryTab === 'custom' ? 'Personalizado' : lotteryTab === 'quick' ? 'Equipe Rápida' : lotteryTab === 'type' ? 'Roleta de Tipo' : 'Draft 27 Iniciais'}
+                {lotteryTab === 'custom' ? 'Sorteio Normal' : lotteryTab === 'type' ? 'Por Tipo' : 'Draft 27 Iniciais'}
               </span>
               {lotteryTab === 'starters' ? (
                 <span className="text-[10px] bg-emerald-500/20 text-emerald-300 px-2 py-0.5 rounded-full border border-emerald-500/40 font-bold">
@@ -1799,8 +1706,7 @@ export default function Lottery() {
                 lotteryTab === 'starters' ? (
                   activeSelectedTrainer !== 'all' ? `GIRAR INICIAL! (${activeSelectedTrainer})` : 'GIRAR INICIAL!'
                 ) :
-                lotteryTab === 'type' && !drawnType ? 'GIRAR TIPO!' :
-                lotteryTab === 'quick' ? `GIRAR! (${quickQty})` : `GIRAR! (${quantity})`
+                lotteryTab === 'type' && !drawnType ? 'GIRAR TIPO!' : `GIRAR! (${quantity})`
               )}
             </Button>
           </div>

@@ -1,6 +1,6 @@
 export interface ItemDisplayInfo {
   name: string;
-  category: 'held' | 'stone' | 'berry' | 'ball' | 'vanilla' | 'drop';
+  category: 'held' | 'stone' | 'berry' | 'vanilla' | 'drop';
   categoryLabel: string;
 }
 
@@ -18,9 +18,6 @@ export function formatItemName(rawItem: string): ItemDisplayInfo {
   } else if (id.includes('stone') || id.includes('ore') || id.includes('shard')) {
     category = 'stone';
     categoryLabel = 'Pedra / Minério';
-  } else if (id.includes('ball')) {
-    category = 'ball';
-    categoryLabel = 'Pokebola';
   } else if (namespace === 'minecraft') {
     category = 'vanilla';
     categoryLabel = 'Item Minecraft';

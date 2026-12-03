@@ -61,7 +61,8 @@ export type BattlePhase =
 
 export type TurnAction = 
   | { type: 'MOVE'; moveIndex: number }
-  | { type: 'SWITCH'; pokemonIndex: number };
+  | { type: 'SWITCH'; pokemonIndex: number }
+  | { type: 'STRUGGLE' };
 
 export interface TurnLog {
   id: string;
@@ -95,6 +96,7 @@ export interface AttackAnimationEvent {
   damage: number;
   effectiveness: number;
   isCrit: boolean;
+  missed?: boolean;
   defenderIndex?: number;
   defenderRemainingHp?: number;
   startLogs?: TurnLog[];

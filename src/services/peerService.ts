@@ -21,6 +21,8 @@ export class PeerBattleService {
   private conn: DataConnection | null = null;
   private events: PeerServiceEvents;
   private sendQueue: PeerMessage[] = [];
+  private connectTimeout: ReturnType<typeof setTimeout> | null = null;
+  private isDestroyed: boolean = false;
   public isHost: boolean = false;
   public myId: string = '';
   public remoteId: string = '';
@@ -41,6 +43,7 @@ export class PeerBattleService {
     this.hostPlayerName = hostPlayerName;
     this.isBattling = false;
     this.destroy();
+    this.isDestroyed = false;
 
     const fullRoomId = `pkms-${roomId.toLowerCase().trim()}`;
     this.peer = new Peer(fullRoomId, {
@@ -132,9 +135,14 @@ export class PeerBattleService {
         return;
       }
 
+      if (this.conn && !this.conn.open) {
+        try { this.conn.close(); } catch {}
+        this.conn = null;
+      }
+
       this.conn = connection;
       this.remoteId = connection.peer;
-      this.setupConnection();
+      this.setupConnection(connection);
     });
 
     this.peer.on('error', (err) => {
@@ -143,7 +151,9 @@ export class PeerBattleService {
 
     this.peer.on('disconnected', () => {
       // Reconnect if signaling server blips
-      this.peer?.reconnect();
+      if (!this.isDestroyed) {
+        this.peer?.reconnect();
+      }
     });
   }
 
@@ -151,6 +161,7 @@ export class PeerBattleService {
   public joinRoom(roomId: string) {
     this.isHost = false;
     this.destroy();
+    this.isDestroyed = false;
 
     this.peer = new Peer({
       debug: 1,
@@ -165,7 +176,22 @@ export class PeerBattleService {
       },
     });
 
+    const startTimeout = () => {
+      this.clearConnectTimeout();
+      this.connectTimeout = setTimeout(() => {
+        if (this.isDestroyed) return;
+        if (!this.conn || !this.conn.open) {
+          const timeoutErr = new Error('Tempo esgotado ao conectar na sala.') as Error & { type?: string };
+          timeoutErr.type = 'connection-timeout';
+          this.events.onError(timeoutErr);
+        }
+      }, 10000);
+    };
+
+    startTimeout();
+
     this.peer.on('open', (id) => {
+      if (this.isDestroyed) return;
       this.myId = id;
       this.events.onOpen(id);
 
@@ -176,39 +202,65 @@ export class PeerBattleService {
 
       this.conn = connection;
       this.remoteId = targetRoomId;
-      this.setupConnection();
+      this.setupConnection(connection);
+    });
+
+    this.peer.on('disconnected', () => {
+      if (!this.isDestroyed) {
+        this.peer?.reconnect();
+      }
     });
 
     this.peer.on('error', (err) => {
+      this.clearConnectTimeout();
       this.events.onError(err);
     });
   }
 
-  private setupConnection() {
-    if (!this.conn) return;
+  private clearConnectTimeout() {
+    if (this.connectTimeout) {
+      clearTimeout(this.connectTimeout);
+      this.connectTimeout = null;
+    }
+  }
+
+  private setupConnection(targetConn?: DataConnection) {
+    const conn = targetConn || this.conn;
+    if (!conn) return;
 
     const onOpen = () => {
+      if (this.conn !== conn || this.isDestroyed) return;
+      this.clearConnectTimeout();
       this.flushQueue();
       this.events.onConnected(this.remoteId);
     };
 
-    if (this.conn.open) {
+    if (conn.open) {
       onOpen();
     } else {
-      this.conn.on('open', onOpen);
+      conn.on('open', onOpen);
     }
 
-    this.conn.on('data', (data) => {
+    conn.on('data', (data) => {
+      if (this.conn !== conn || this.isDestroyed) return;
       this.events.onData(data as PeerMessage);
     });
 
-    this.conn.on('close', () => {
+    conn.on('close', () => {
+      if (this.conn !== conn) return;
+      this.clearConnectTimeout();
       this.conn = null;
-      this.events.onDisconnected();
+      if (!this.isDestroyed) {
+        this.events.onDisconnected();
+      }
     });
 
-    this.conn.on('error', (err) => {
-      this.events.onError(err as Error);
+    conn.on('error', (err) => {
+      if (this.conn !== conn) return;
+      this.clearConnectTimeout();
+      if (!this.isDestroyed) {
+        this.events.onError(err as Error);
+      }
     });
   }
 
@@ -240,6 +292,8 @@ export class PeerBattleService {
   }
 
   public destroy() {
+    this.isDestroyed = true;
+    this.clearConnectTimeout();
     this.sendQueue = [];
     if (this.conn) {
       try {

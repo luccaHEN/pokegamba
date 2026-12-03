@@ -179,7 +179,7 @@ async function loadDataset(): Promise<Record<string, any> | null> {
     try {
       // 1. Try sessionStorage cache
       if (typeof window !== 'undefined' && window.sessionStorage) {
-        const stored = window.sessionStorage.getItem('cobblemon_full_dataset_v2');
+        const stored = window.sessionStorage.getItem('cobbleverse_1_8_4_spawns');
         if (stored) {
           datasetCache = JSON.parse(stored);
           return datasetCache;
@@ -194,7 +194,7 @@ async function loadDataset(): Promise<Record<string, any> | null> {
 
       try {
         if (typeof window !== 'undefined' && window.sessionStorage) {
-          window.sessionStorage.setItem('cobblemon_full_dataset_v2', JSON.stringify(data));
+          window.sessionStorage.setItem('cobbleverse_1_8_4_spawns', JSON.stringify(data));
         }
       } catch {}
 
@@ -234,8 +234,52 @@ export interface CobblemonItemSource {
   percentage: number;
 }
 
+export interface CobbleworkerLootItem {
+  item: string;
+  count: string;
+  chance: number;
+}
+
+export interface CobbleworkerJob {
+  id: string;
+  fullId: string;
+  cooldown: number;
+  requirements: {
+    types: string[];
+    abilities: string[];
+    moves: string[];
+    species: string[];
+    conditions: string[];
+  };
+  targetBlock: string | null;
+  lootContext: string | null;
+  lootTables: string[];
+  lootItems: CobbleworkerLootItem[];
+  pokemonIds: number[];
+}
+
+export interface CobbleworkersData {
+  config: {
+    navigationTimeout?: number;
+    depositTimeout?: number;
+    areaScanCooldown?: number;
+    areaScanRadius?: number;
+    areaScanHeight?: number;
+    scannedBlocksPerTick?: number;
+  };
+  pastureLoot?: {
+    perHour: number;
+    maxFriendshipBonus: number;
+    blacklist: string[];
+  };
+  jobs: CobbleworkerJob[];
+  pokemonJobs: Record<number, { jobId: string; reasons: string[] }[]>;
+  pokemonNames?: Record<number, string>;
+}
+
 let dropsCache: Record<number, CobblemonPokemonDrops> | null = null;
 let itemLootCache: Record<string, CobblemonItemSource[]> | null = null;
+let cobbleworkersCache: CobbleworkersData | null = null;
 
 export const cobblemonService = {
   async getSpawnData(pokemonId: number, pokemonName: string): Promise<CobblemonSpawnData | null> {
@@ -273,7 +317,7 @@ export const cobblemonService = {
     if (dropsCache) return dropsCache[pokemonId] || null;
     try {
       if (typeof window !== 'undefined' && window.sessionStorage) {
-        const stored = window.sessionStorage.getItem('cobblemon_drops_dataset');
+        const stored = window.sessionStorage.getItem('cobbleverse_1_8_4_drops');
         if (stored) {
           dropsCache = JSON.parse(stored);
           return dropsCache ? dropsCache[pokemonId] || null : null;
@@ -286,7 +330,7 @@ export const cobblemonService = {
       dropsCache = data;
       try {
         if (typeof window !== 'undefined' && window.sessionStorage) {
-          window.sessionStorage.setItem('cobblemon_drops_dataset', JSON.stringify(data));
+          window.sessionStorage.setItem('cobbleverse_1_8_4_drops', JSON.stringify(data));
         }
       } catch {}
       return data[pokemonId] || null;
@@ -299,7 +343,7 @@ export const cobblemonService = {
     if (itemLootCache) return itemLootCache;
     try {
       if (typeof window !== 'undefined' && window.sessionStorage) {
-        const stored = window.sessionStorage.getItem('cobblemon_item_loot_dataset');
+        const stored = window.sessionStorage.getItem('cobbleverse_1_8_4_item_loot');
         if (stored) {
           itemLootCache = JSON.parse(stored);
           return itemLootCache || {};
@@ -312,7 +356,7 @@ export const cobblemonService = {
       itemLootCache = data;
       try {
         if (typeof window !== 'undefined' && window.sessionStorage) {
-          window.sessionStorage.setItem('cobblemon_item_loot_dataset', JSON.stringify(data));
+          window.sessionStorage.setItem('cobbleverse_1_8_4_item_loot', JSON.stringify(data));
         }
       } catch {}
       return data;
@@ -325,7 +369,7 @@ export const cobblemonService = {
     if (dropsCache) return dropsCache;
     try {
       if (typeof window !== 'undefined' && window.sessionStorage) {
-        const stored = window.sessionStorage.getItem('cobblemon_drops_dataset');
+        const stored = window.sessionStorage.getItem('cobbleverse_1_8_4_drops');
         if (stored) {
           dropsCache = JSON.parse(stored);
           return dropsCache || {};
@@ -338,7 +382,7 @@ export const cobblemonService = {
       dropsCache = data;
       try {
         if (typeof window !== 'undefined' && window.sessionStorage) {
-          window.sessionStorage.setItem('cobblemon_drops_dataset', JSON.stringify(data));
+          window.sessionStorage.setItem('cobbleverse_1_8_4_drops', JSON.stringify(data));
         }
       } catch {}
       return data;
@@ -390,6 +434,47 @@ export const cobblemonService = {
       if (diff !== 0) return diff;
       return a.id - b.id;
     });
+  },
+
+  async getCobbleworkersData(): Promise<CobbleworkersData | null> {
+    if (cobbleworkersCache) return cobbleworkersCache;
+    try {
+      if (typeof window !== 'undefined' && window.sessionStorage) {
+        const stored = window.sessionStorage.getItem('cobbleverse_1_8_4_cw_v3');
+        if (stored) {
+          cobbleworkersCache = JSON.parse(stored);
+          return cobbleworkersCache;
+        }
+      }
+
+      const res = await fetch('/data/cobbleworkers_data.json');
+      if (!res.ok) return null;
+      const data: CobbleworkersData = await res.json();
+      cobbleworkersCache = data;
+      try {
+        if (typeof window !== 'undefined' && window.sessionStorage) {
+          window.sessionStorage.setItem('cobbleverse_1_8_4_cw_v3', JSON.stringify(data));
+        }
+      } catch {}
+      return data;
+    } catch {
+      return null;
+    }
+  },
+
+  async getPokemonCobbleworkers(
+    pokemonId: number
+  ): Promise<{ job: CobbleworkerJob; reasons: string[] }[]> {
+    const data = await this.getCobbleworkersData();
+    if (!data) return [];
+    const entries = data.pokemonJobs[pokemonId] || [];
+    const jobsById = new Map(data.jobs.map((j) => [j.id, j]));
+    return entries
+      .map((e) => {
+        const job = jobsById.get(e.jobId);
+        return job ? { job, reasons: e.reasons } : null;
+      })
+      .filter((x): x is { job: CobbleworkerJob; reasons: string[] } => x !== null);
   }
 };
 

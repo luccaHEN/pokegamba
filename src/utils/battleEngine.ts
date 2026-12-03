@@ -37,10 +37,17 @@ export function getTypeEffectiveness(moveType: PokemonType, targetTypes: Pokemon
 export function calculateDamage(
   attacker: BattlePokemon,
   defender: BattlePokemon,
-  move: BattleMove
-): { damage: number; effectiveness: number; isCrit: boolean } {
+  move: BattleMove,
+  options?: { typeless?: boolean }
+): { damage: number; effectiveness: number; isCrit: boolean; missed: boolean } {
   if (move.power <= 0 || move.damageClass === 'status') {
-    return { damage: 0, effectiveness: 1, isCrit: false };
+    return { damage: 0, effectiveness: 1, isCrit: false, missed: false };
+  }
+
+  // Accuracy check
+  const accuracy = move.accuracy ?? 100;
+  if (accuracy < 100 && Math.random() * 100 >= accuracy) {
+    return { damage: 0, effectiveness: 1, isCrit: false, missed: true };
   }
 
   const level = attacker.level || 50;
@@ -52,13 +59,13 @@ export function calculateDamage(
   let baseDamage = Math.floor(Math.floor((Math.floor((2 * level) / 5 + 2) * move.power * atk) / def) / 50) + 2;
 
   // STAB (Same Type Attack Bonus)
-  const isStab = attacker.types.includes(move.type);
+  const isStab = !options?.typeless && attacker.types.includes(move.type);
   if (isStab) {
     baseDamage = Math.floor(baseDamage * 1.5);
   }
 
   // Type effectiveness
-  const effectiveness = getTypeEffectiveness(move.type, defender.types);
+  const effectiveness = options?.typeless ? 1 : getTypeEffectiveness(move.type, defender.types);
   baseDamage = Math.floor(baseDamage * effectiveness);
 
   // Critical hit (6.25% chance)
@@ -75,7 +82,7 @@ export function calculateDamage(
     finalDamage = 1;
   }
 
-  return { damage: finalDamage, effectiveness, isCrit };
+  return { damage: finalDamage, effectiveness, isCrit, missed: false };
 }
 
 export function buildSprites(id: number) {

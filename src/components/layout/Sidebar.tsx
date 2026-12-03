@@ -1,8 +1,8 @@
 import { useState, useEffect } from 'react';
 import { NavLink, useLocation, useSearchParams } from 'react-router-dom';
 import { 
-  Menu, X, Dices, Book, History, Star, Type, Package, Compass, Swords, 
-  ChevronLeft, ChevronRight, ChevronDown, Globe, Apple, Bone, Disc, Dna, Layers 
+  Menu, X, Dices, Book, History, Star, Package, Compass, Swords, 
+  ChevronLeft, ChevronRight, ChevronDown, Globe, Apple, Bone, Disc, Dna, Layers, Briefcase 
 } from 'lucide-react';
 import { cn } from '../../utils/cn';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
@@ -14,6 +14,7 @@ export const LOOT_CATEGORIES = [
 
 export const GUIDE_CATEGORIES = [
   { id: 'atlas', name: 'Biomas', icon: Globe },
+  { id: 'cobbleworkers', name: 'Cobbleworkers', icon: Briefcase },
   { id: 'evolutions', name: 'Evoluções', icon: Compass },
   { id: 'berries', name: 'Bagas', icon: Apple },
   { id: 'fossils', name: 'Fósseis', icon: Bone },
@@ -35,7 +36,6 @@ const BOTTOM_NAV_ITEMS = [
 export default function Sidebar() {
   const [isMobileOpen, setIsMobileOpen] = useState(false);
   const [isExpanded, setIsExpanded] = useLocalStorage<boolean>('pokesumas-sidebar-expanded', false);
-  const [fontPref, setFontPref] = useLocalStorage<'pixel' | 'modern'>('cobblemon-font', 'pixel');
 
   const location = useLocation();
   const [searchParams] = useSearchParams();
@@ -65,18 +65,8 @@ export default function Sidebar() {
   };
 
   useEffect(() => {
-    if (fontPref === 'modern') {
-      document.body.classList.remove('font-pixel');
-      document.body.classList.add('font-modern');
-    } else {
-      document.body.classList.remove('font-modern');
-      document.body.classList.add('font-pixel');
-    }
-  }, [fontPref]);
-
-  const toggleFont = () => {
-    setFontPref(fontPref === 'pixel' ? 'modern' : 'pixel');
-  };
+    document.body.classList.remove('font-pixel', 'font-modern');
+  }, []);
 
   return (
     <>
@@ -98,14 +88,6 @@ export default function Sidebar() {
             PokeSumas
           </span>
         </div>
-
-        <button
-          onClick={toggleFont}
-          className="p-2 bg-cobble-800 text-cobble-300 hover:text-white rounded-lg border border-cobble-700 text-xs font-bold"
-          title="Alternar fonte"
-        >
-          <Type className="w-4 h-4" />
-        </button>
       </header>
 
       {/* MOBILE OVERLAY DRAWER */}
@@ -290,18 +272,6 @@ export default function Sidebar() {
                   );
                 })}
               </nav>
-            </div>
-
-            {/* Mobile Footer */}
-            <div className="pt-4 border-t border-cobble-800 flex items-center justify-between">
-              <span className="text-xs text-cobble-400">Fonte:</span>
-              <button
-                onClick={toggleFont}
-                className="px-3 py-1.5 bg-cobble-800 text-cobble-200 hover:text-white rounded-lg border border-cobble-700 text-xs font-bold flex items-center gap-2"
-              >
-                <Type className="w-3.5 h-3.5 text-yellow-400" />
-                <span>{fontPref === 'pixel' ? 'Pixel Retro' : 'Modern'}</span>
-              </button>
             </div>
           </div>
         </div>
@@ -556,7 +526,7 @@ export default function Sidebar() {
                     <span className="text-xs font-black text-yellow-400 flex items-center gap-1.5">
                       <Compass className="w-3.5 h-3.5" /> Guia Cobblemon
                     </span>
-                    <span className="text-[10px] text-cobble-400 font-mono">6 categorias</span>
+                    <span className="text-[10px] text-cobble-400 font-mono">7 categorias</span>
                   </div>
                   <div className="space-y-0.5">
                     {GUIDE_CATEGORIES.map(cat => {
@@ -620,39 +590,16 @@ export default function Sidebar() {
         {/* Bottom Actions: Clean & Compact Footer */}
         <div className="p-3 border-t border-cobble-700/80 shrink-0">
           {isExpanded ? (
-            <div className="flex items-center gap-2">
-              <button
-                onClick={toggleFont}
-                className="flex-1 py-2 px-3 rounded-xl bg-cobble-800/70 hover:bg-cobble-800 text-cobble-300 hover:text-white border border-cobble-700/60 transition-colors flex items-center justify-between text-xs font-bold"
-                title={fontPref === 'pixel' ? 'Trocar para fonte Moderna' : 'Trocar para fonte Pixel'}
-              >
-                <div className="flex items-center gap-2">
-                  <Type className="w-3.5 h-3.5 text-yellow-400 shrink-0" />
-                  <span>Fonte: {fontPref === 'pixel' ? 'Pixel' : 'Moderna'}</span>
-                </div>
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-cobble-900 text-cobble-400 font-mono">
-                  {fontPref.toUpperCase()}
-                </span>
-              </button>
-
-              <button
-                onClick={() => setIsExpanded(false)}
-                className="p-2 rounded-xl bg-cobble-800/40 hover:bg-cobble-800 text-cobble-400 hover:text-white border border-cobble-700/40 transition-colors flex items-center justify-center shrink-0"
-                title="Recolher Menu"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-            </div>
+            <button
+              onClick={() => setIsExpanded(false)}
+              className="w-full py-2 px-3 rounded-xl bg-cobble-800/40 hover:bg-cobble-800 text-cobble-400 hover:text-white border border-cobble-700/40 transition-colors flex items-center justify-between text-xs font-bold"
+              title="Recolher Menu"
+            >
+              <span>Recolher Menu</span>
+              <ChevronLeft className="w-4 h-4" />
+            </button>
           ) : (
-            <div className="space-y-1.5 flex flex-col items-center">
-              <button
-                onClick={toggleFont}
-                className="p-2.5 rounded-xl bg-cobble-800/70 hover:bg-cobble-800 text-cobble-300 hover:text-white border border-cobble-700/60 transition-colors flex items-center justify-center"
-                title={fontPref === 'pixel' ? 'Trocar para fonte Moderna' : 'Trocar para fonte Pixel'}
-              >
-                <Type className="w-4 h-4 text-yellow-400" />
-              </button>
-
+            <div className="flex flex-col items-center">
               <button
                 onClick={() => setIsExpanded(true)}
                 className="p-2.5 rounded-xl bg-cobble-800/40 hover:bg-cobble-800 text-cobble-400 hover:text-white border border-cobble-700/40 transition-colors flex items-center justify-center"

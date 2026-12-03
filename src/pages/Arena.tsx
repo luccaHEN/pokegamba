@@ -7,7 +7,7 @@ import { Button } from '../components/ui/Button';
 import { Users } from 'lucide-react';
 import { cn } from '../utils/cn';
 import { PeerBattleService, PUBLIC_ARENA_SLOTS } from '../services/peerService';
-import { calculateDamage, getRandomTeam } from '../utils/battleEngine';
+import { calculateDamage, getRandomTeam, getTypeEffectiveness } from '../utils/battleEngine';
 import type { 
   BattlePokemon, 
   BattlePhase, 
@@ -44,6 +44,8 @@ export default function Arena() {
 
   // Game Flow
   const [phase, setPhase] = useState<BattlePhase>('LOBBY');
+  const phaseRef = useRef<BattlePhase>(phase);
+  phaseRef.current = phase;
   const [playerTeam, setPlayerTeam] = useState<BattlePokemon[]>([]);
   const [opponentTeam, setOpponentTeam] = useState<BattlePokemon[]>([]);
   const [playerActiveIndex, setPlayerActiveIndex] = useState(0);
@@ -55,6 +57,8 @@ export default function Arena() {
   // Turn management
   const [isWaitingOpponent, setIsWaitingOpponent] = useState(false);
   const [isAnimating, setIsAnimating] = useState(false);
+  const isAnimatingRef = useRef(false);
+  isAnimatingRef.current = isAnimating;
   const [logs, setLogs] = useState<TurnLog[]>([
     { id: '1', text: 'Bem-vindo à Arena Pokémon! Prepare seus melhores Pokémon.' }
   ]);
@@ -68,6 +72,11 @@ export default function Arena() {
   const [opponentMustChooseSwitch, setOpponentMustChooseSwitch] = useState(false);
   const opponentMustChooseSwitchRef = useRef(false);
   opponentMustChooseSwitchRef.current = opponentMustChooseSwitch;
+
+  const pendingOpponentForcedSwitchRef = useRef<number | null>(null);
+  const pendingMyFaintSwitchRef = useRef(false);
+  const battleEpochRef = useRef(0);
+  const [turnTimeLeft, setTurnTimeLeft] = useState<number | null>(null);
 
   // Turn Count
   const [turnCount, setTurnCount] = useState(1);
@@ -151,6 +160,11 @@ export default function Arena() {
 
   // Initialize WebRTC service
   const initPeerService = (isHostMode: boolean, code: string) => {
+    if (peerServiceRef.current) {
+      peerServiceRef.current.destroy();
+      peerServiceRef.current = null;
+    }
+
     setIsConnecting(true);
     setStatusText(isHostMode ? 'Criando sala P2P...' : 'Conectando ao Host...');
 
@@ -180,11 +194,28 @@ export default function Arena() {
         handlePeerMessageRef.current(msg);
       },
       onDisconnected: () => {
+        setIsConnecting(false);
         setStatusText('Oponente desconectou-se.');
         addLog('Oponente desconectou-se da partida.', 'faint');
         setOpponentName('');
         setOpponentReady(false);
         setOpponentTeam([]);
+
+        if (phaseRef.current === 'BATTLE') {
+          setIsWaitingOpponent(false);
+          setIsAnimating(false);
+          isAnimatingRef.current = false;
+          setOpponentMustChooseSwitch(false);
+          opponentMustChooseSwitchRef.current = false;
+          setWinner('player');
+          setPhase('GAME_OVER');
+        } else if (!isHostRef.current && phaseRef.current === 'TEAM_SELECT') {
+          peerServiceRef.current?.destroy();
+          peerServiceRef.current = null;
+          setStatusText('O anfitrião desconectou ou encerrou a sala.');
+          setPhase('LOBBY');
+          setRoomId('');
+        }
       },
       onError: (err: unknown) => {
         console.error('Peer error:', err);
@@ -195,14 +226,18 @@ export default function Arena() {
           msg = 'Esta sala já está em uso por outro jogador. Entre como desafiante ou escolha outra mesa.';
         } else if (peerError?.type === 'peer-unavailable') {
           msg = 'Mesa não encontrada ou o criador não está online no momento.';
+        } else if (peerError?.type === 'connection-timeout') {
+          msg = 'Tempo esgotado ao conectar na sala. Verifique se o anfitrião está online e tente novamente.';
         } else {
           msg = 'Erro na conexão P2P. Verifique o código da sala.';
         }
         setStatusText(msg);
         addLog(msg, 'faint');
 
-        // Se for o visitante e falhou em conectar, volta para o Lobby para não ficar preso sozinho
+        // Se for o visitante e falhou em conectar, volta para o Lobby e limpa o peer antigo
         if (!isHostRef.current && !opponentNameRef.current) {
+          peerServiceRef.current?.destroy();
+          peerServiceRef.current = null;
           setPhase('LOBBY');
           setRoomId('');
         }
@@ -309,16 +344,20 @@ export default function Arena() {
         break;
 
       case 'FORCED_SWITCH':
-        setOpponentActiveIndex(msg.pokemonIndex);
-        opponentActiveIndexRef.current = msg.pokemonIndex;
         setOpponentMustChooseSwitch(false);
         opponentMustChooseSwitchRef.current = false;
-        {
+        if (isAnimatingRef.current) {
+          // Defer applying the new active index until the current turn's animation finishes
+          // so the fainted animation completes and finalize() cannot overwrite it.
+          pendingOpponentForcedSwitchRef.current = msg.pokemonIndex;
+        } else {
+          setOpponentActiveIndex(msg.pokemonIndex);
+          opponentActiveIndexRef.current = msg.pokemonIndex;
           const switchedPoke = opponentTeamRef.current[msg.pokemonIndex];
           addLog(`🔄 ${opponentNameRef.current || 'Oponente'} enviou ${switchedPoke?.name || 'Pokémon'}!`, 'switch');
-        }
-        if (!mustChooseSwitchRef.current) {
-          setIsWaitingOpponent(false);
+          if (!mustChooseSwitchRef.current && !pendingMyFaintSwitchRef.current) {
+            setIsWaitingOpponent(false);
+          }
         }
         break;
 
@@ -430,6 +469,10 @@ export default function Arena() {
     setPlayerTeam([]);
     setOpponentName('Treinador Azul (I.A.)');
     setOpponentTeam(getRandomTeam(4));
+    battleEpochRef.current += 1;
+    pendingOpponentForcedSwitchRef.current = null;
+    pendingMyFaintSwitchRef.current = false;
+    isAnimatingRef.current = false;
     setOpponentReady(true);
     setPlayerReady(false);
     setPlayerActiveIndex(0);
@@ -491,16 +534,28 @@ export default function Arena() {
     setIsWaitingOpponent(true);
 
     if (isBotMode) {
-      // Pick a move that has PP > 0
+      // Smart Bot AI: pick best move considering effectiveness, STAB, power and accuracy
       const currentBotPoke = opponentTeamRef.current[opponentActiveIndexRef.current];
+      const currentPlayerPoke = playerTeamRef.current[playerActiveIndexRef.current];
       const validMoves = (currentBotPoke?.moves || [])
         .map((m, idx) => ({ m, idx }))
         .filter((x) => (x.m.pp ?? x.m.maxPp) > 0);
-      const chosenMoveIdx = validMoves.length > 0
-        ? validMoves[Math.floor(Math.random() * validMoves.length)].idx
-        : 0;
 
-      opponentActionRef.current = { type: 'MOVE', moveIndex: chosenMoveIdx };
+      if (validMoves.length > 0 && currentPlayerPoke) {
+        const scored = validMoves.map(({ m, idx }) => {
+          const eff = getTypeEffectiveness(m.type, currentPlayerPoke.types);
+          const stab = currentBotPoke.types.includes(m.type) ? 1.5 : 1;
+          const acc = (m.accuracy ?? 100) / 100;
+          const score = (m.power || 0) * eff * stab * acc * (0.85 + Math.random() * 0.3);
+          return { idx, score };
+        });
+        scored.sort((a, b) => b.score - a.score);
+        opponentActionRef.current = { type: 'MOVE', moveIndex: scored[0].idx };
+      } else if (validMoves.length > 0) {
+        opponentActionRef.current = { type: 'MOVE', moveIndex: validMoves[0].idx };
+      } else {
+        opponentActionRef.current = { type: 'STRUGGLE' };
+      }
       resolveTurnLogic();
     } else {
       peerServiceRef.current?.send({
@@ -578,20 +633,36 @@ export default function Arena() {
       moveIdx: number,
       atkTrainer: string,
       attackerRole: 'host' | 'guest',
-      defenderRole: 'host' | 'guest'
+      defenderRole: 'host' | 'guest',
+      isStruggle: boolean = false
     ) => {
       const attacker = atkTeam[atkIdx];
       const defender = defTeam[defIdx];
       if (attacker.currentHp <= 0 || defender.currentHp <= 0) return;
 
-      const move = attacker.moves[moveIdx];
+      const move = isStruggle
+        ? {
+            id: 'struggle',
+            name: 'Struggle',
+            namePt: 'Struggle',
+            type: 'normal' as const,
+            power: 50,
+            accuracy: 100,
+            damageClass: 'physical' as const,
+            pp: 1,
+            maxPp: 1
+          }
+        : attacker.moves[moveIdx];
       if (!move) return;
 
-      // Decrement PP!
-      move.pp = Math.max(0, (move.pp ?? move.maxPp) - 1);
+      if (!isStruggle) {
+        // Decrement PP!
+        move.pp = Math.max(0, (move.pp ?? move.maxPp) - 1);
+      }
 
-      const { damage, effectiveness, isCrit } = calculateDamage(attacker, defender, move);
-      defender.currentHp = Math.max(0, defender.currentHp - damage);
+      const { damage, effectiveness, isCrit, missed } = calculateDamage(attacker, defender, move, {
+        typeless: isStruggle
+      });
 
       const startLogs: TurnLog[] = [
         {
@@ -602,32 +673,61 @@ export default function Arena() {
       ];
 
       const impactLogs: TurnLog[] = [];
-      if (effectiveness > 1) {
-        impactLogs.push({ id: Math.random().toString(), text: '🔥 Foi super efetivo! (2x dano)', variant: 'effective' });
-      } else if (effectiveness > 0 && effectiveness < 1) {
-        impactLogs.push({ id: Math.random().toString(), text: '🛡️ Não foi muito efetivo... (0.5x dano)', variant: 'damage' });
-      } else if (effectiveness === 0) {
-        impactLogs.push({ id: Math.random().toString(), text: '🚫 Não teve efeito nenhum! (Imunidade)', variant: 'damage' });
-      }
-
-      if (isCrit) {
-        impactLogs.push({ id: Math.random().toString(), text: '⚡ Acerto Crítico!', variant: 'effective' });
-      }
-
-      impactLogs.push({
-        id: Math.random().toString(),
-        text: `💥 ${defender.name} sofreu ${damage} de dano! (${defender.currentHp}/${defender.maxHp} HP restante)`,
-        variant: 'damage'
-      });
-
-      if (defender.currentHp <= 0) {
-        defender.fainted = true;
-        defender.currentHp = 0;
+      if (missed) {
         impactLogs.push({
           id: Math.random().toString(),
-          text: `💀 ${defender.name} foi nocauteado!`,
-          variant: 'faint'
+          text: `💨 ${attacker.name} errou o ataque!`,
+          variant: 'normal'
         });
+      } else {
+        defender.currentHp = Math.max(0, defender.currentHp - damage);
+
+        if (effectiveness > 1) {
+          impactLogs.push({ id: Math.random().toString(), text: '🔥 Foi super efetivo! (2x dano)', variant: 'effective' });
+        } else if (effectiveness > 0 && effectiveness < 1) {
+          impactLogs.push({ id: Math.random().toString(), text: '🛡️ Não foi muito efetivo... (0.5x dano)', variant: 'damage' });
+        } else if (effectiveness === 0) {
+          impactLogs.push({ id: Math.random().toString(), text: '🚫 Não teve efeito nenhum! (Imunidade)', variant: 'damage' });
+        }
+
+        if (isCrit) {
+          impactLogs.push({ id: Math.random().toString(), text: '⚡ Acerto Crítico!', variant: 'effective' });
+        }
+
+        impactLogs.push({
+          id: Math.random().toString(),
+          text: `💥 ${defender.name} sofreu ${damage} de dano! (${defender.currentHp}/${defender.maxHp} HP restante)`,
+          variant: 'damage'
+        });
+
+        if (defender.currentHp <= 0) {
+          defender.fainted = true;
+          defender.currentHp = 0;
+          impactLogs.push({
+            id: Math.random().toString(),
+            text: `💀 ${defender.name} foi nocauteado!`,
+            variant: 'faint'
+          });
+        }
+
+        if (isStruggle) {
+          const recoil = Math.max(1, Math.floor(attacker.maxHp / 4));
+          attacker.currentHp = Math.max(0, attacker.currentHp - recoil);
+          impactLogs.push({
+            id: Math.random().toString(),
+            text: `💢 ${attacker.name} sofreu ${recoil} de dano de recuo!`,
+            variant: 'damage'
+          });
+          if (attacker.currentHp <= 0) {
+            attacker.fainted = true;
+            attacker.currentHp = 0;
+            impactLogs.push({
+              id: Math.random().toString(),
+              text: `💀 ${attacker.name} foi nocauteado pelo recuo!`,
+              variant: 'faint'
+            });
+          }
+        }
       }
 
       attackEvents.push({
@@ -642,6 +742,7 @@ export default function Arena() {
         damage,
         effectiveness,
         isCrit,
+        missed,
         defenderIndex: defIdx,
         defenderRemainingHp: defender.currentHp,
         startLogs,
@@ -670,16 +771,46 @@ export default function Arena() {
     }
 
     // Step 1: First actor attacks
-    if (hostFirst && pAction.type === 'MOVE') {
-      performAttack(newHostTeam, hostActive, newGuestTeam, guestActive, pAction.moveIndex, playerName, 'host', 'guest');
-    } else if (!hostFirst && oAction.type === 'MOVE') {
-      performAttack(newGuestTeam, guestActive, newHostTeam, hostActive, oAction.moveIndex, opponentName, 'guest', 'host');
+    if (hostFirst && (pAction.type === 'MOVE' || pAction.type === 'STRUGGLE')) {
+      performAttack(
+        newHostTeam,
+        hostActive,
+        newGuestTeam,
+        guestActive,
+        pAction.type === 'MOVE' ? pAction.moveIndex : -1,
+        playerName,
+        'host',
+        'guest',
+        pAction.type === 'STRUGGLE'
+      );
+    } else if (!hostFirst && (oAction.type === 'MOVE' || oAction.type === 'STRUGGLE')) {
+      performAttack(
+        newGuestTeam,
+        guestActive,
+        newHostTeam,
+        hostActive,
+        oAction.type === 'MOVE' ? oAction.moveIndex : -1,
+        opponentName,
+        'guest',
+        'host',
+        oAction.type === 'STRUGGLE'
+      );
     }
 
     // Step 2: Second actor attacks ONLY if it is still alive and not fainted!
-    if (hostFirst && oAction.type === 'MOVE') {
+    if (hostFirst && (oAction.type === 'MOVE' || oAction.type === 'STRUGGLE')) {
       if (newGuestTeam[guestActive].currentHp > 0 && !newGuestTeam[guestActive].fainted) {
-        performAttack(newGuestTeam, guestActive, newHostTeam, hostActive, oAction.moveIndex, opponentName, 'guest', 'host');
+        performAttack(
+          newGuestTeam,
+          guestActive,
+          newHostTeam,
+          hostActive,
+          oAction.type === 'MOVE' ? oAction.moveIndex : -1,
+          opponentName,
+          'guest',
+          'host',
+          oAction.type === 'STRUGGLE'
+        );
       } else if (newGuestTeam[guestActive].currentHp <= 0) {
         remainingLogs.push({
           id: Math.random().toString(),
@@ -687,9 +818,19 @@ export default function Arena() {
           variant: 'faint'
         });
       }
-    } else if (!hostFirst && pAction.type === 'MOVE') {
+    } else if (!hostFirst && (pAction.type === 'MOVE' || pAction.type === 'STRUGGLE')) {
       if (newHostTeam[hostActive].currentHp > 0 && !newHostTeam[hostActive].fainted) {
-        performAttack(newHostTeam, hostActive, newGuestTeam, guestActive, pAction.moveIndex, playerName, 'host', 'guest');
+        performAttack(
+          newHostTeam,
+          hostActive,
+          newGuestTeam,
+          guestActive,
+          pAction.type === 'MOVE' ? pAction.moveIndex : -1,
+          playerName,
+          'host',
+          'guest',
+          pAction.type === 'STRUGGLE'
+        );
       } else if (newHostTeam[hostActive].currentHp <= 0) {
         remainingLogs.push({
           id: Math.random().toString(),
@@ -738,7 +879,23 @@ export default function Arena() {
             .map((p, idx) => ({ p, idx }))
             .filter((x) => !x.p.fainted && x.p.currentHp > 0);
           if (aliveIndices.length > 0) {
-            botNextIndex = aliveIndices[Math.floor(Math.random() * aliveIndices.length)].idx;
+            const activePlayer = newHostTeam[hostActive];
+            const scored = aliveIndices.map(({ p, idx }) => {
+              const bestOffense = Math.max(
+                1,
+                ...p.moves.map((m) =>
+                  (m.pp ?? m.maxPp) > 0 && activePlayer
+                    ? getTypeEffectiveness(m.type, activePlayer.types) * (m.power || 40)
+                    : 0
+                )
+              );
+              const incomingRisk = activePlayer
+                ? Math.max(0.5, ...activePlayer.types.map((t) => getTypeEffectiveness(t, p.types)))
+                : 1;
+              return { idx, score: bestOffense / incomingRisk };
+            });
+            scored.sort((a, b) => b.score - a.score);
+            botNextIndex = scored[0].idx;
           }
         } else {
           needsGuestSwitch = true;
@@ -799,9 +956,14 @@ export default function Arena() {
     playerActionRef.current = null;
     opponentActionRef.current = null;
 
+    const turnEpoch = battleEpochRef.current;
+
     // Keep waiting state active while animating turn
     setIsAnimating(true);
+    isAnimatingRef.current = true;
     setIsWaitingOpponent(true);
+    pendingOpponentForcedSwitchRef.current = null;
+    pendingMyFaintSwitchRef.current = false;
 
     // If switches occurred, apply active indexes immediately so the swapped Pokémon is shown
     const nextPlayerIdx = isHostRef.current ? res.hostActiveIndex : res.guestActiveIndex;
@@ -864,6 +1026,8 @@ export default function Arena() {
     };
 
     const finalize = () => {
+      if (turnEpoch !== battleEpochRef.current) return;
+
       // Append any remaining logs (e.g. knocked out before attacking, game over, bot replacement)
       if (res.initialLogs && res.remainingLogs && res.remainingLogs.length > 0) {
         setLogs((prev) => [...prev, ...res.remainingLogs!]);
@@ -878,17 +1042,23 @@ export default function Arena() {
       setOpponentTeam(nextOpponent);
       opponentTeamRef.current = nextOpponent;
 
-      setPlayerActiveIndex(nextPlayerIdx);
-      playerActiveIndexRef.current = nextPlayerIdx;
+      const pendingOppIdx = pendingOpponentForcedSwitchRef.current;
+      pendingOpponentForcedSwitchRef.current = null;
 
-      setOpponentActiveIndex(nextOpponentIdx);
-      opponentActiveIndexRef.current = nextOpponentIdx;
+      if (pendingOppIdx !== null) {
+        setOpponentActiveIndex(pendingOppIdx);
+        opponentActiveIndexRef.current = pendingOppIdx;
+        const switchedPoke = nextOpponent[pendingOppIdx];
+        addLog(`🔄 ${opponentNameRef.current || 'Oponente'} enviou ${switchedPoke?.name || 'Pokémon'}!`, 'switch');
+      }
 
+      isAnimatingRef.current = false;
       setIsAnimating(false);
 
       if (res.isGameOver) {
         setIsWaitingOpponent(true);
         setTimeout(() => {
+          if (turnEpoch !== battleEpochRef.current) return;
           setIsWaitingOpponent(false);
           if (res.winnerId === 'draw') {
             setWinner('draw');
@@ -904,34 +1074,42 @@ export default function Arena() {
       // Check forced switch requirements
       const myFaintSwitch = isHostRef.current ? !!res.needsHostSwitch : !!res.needsGuestSwitch;
       const oppFaintSwitch = isHostRef.current ? !!res.needsGuestSwitch : !!res.needsHostSwitch;
+      const waitingForOppSwitch = oppFaintSwitch && res.botNextIndex === undefined && pendingOppIdx === null;
 
       // Handle Bot Switch with a 1.6s delay so the defeated Pokémon animation is seen completely
       if (res.botNextIndex !== undefined) {
         setIsWaitingOpponent(true);
         setTimeout(() => {
+          if (turnEpoch !== battleEpochRef.current) return;
           const nextIdx = res.botNextIndex!;
           setOpponentActiveIndex(nextIdx);
           opponentActiveIndexRef.current = nextIdx;
           const switchedPoke = opponentTeamRef.current[nextIdx];
           addLog(`🔄 ${opponentNameRef.current || opponentName} enviou ${switchedPoke?.name || 'Pokémon'}!`, 'switch');
-          if (!mustChooseSwitchRef.current) {
+          if (!mustChooseSwitchRef.current && !pendingMyFaintSwitchRef.current) {
             setIsWaitingOpponent(false);
           }
         }, 1600);
       }
 
+      if (waitingForOppSwitch) {
+        // Multiplayer opponent fainted: wait for remote peer to choose replacement
+        setOpponentMustChooseSwitch(true);
+        opponentMustChooseSwitchRef.current = true;
+      }
+
       // Handle Player Forced Switch with a 1.6s delay so player watches their Pokémon fall before opening switch modal
       if (myFaintSwitch) {
+        pendingMyFaintSwitchRef.current = true;
         setIsWaitingOpponent(true);
         setTimeout(() => {
+          if (turnEpoch !== battleEpochRef.current) return;
+          pendingMyFaintSwitchRef.current = false;
           setMustChooseSwitch(true);
           mustChooseSwitchRef.current = true;
           setIsWaitingOpponent(false);
         }, 1600);
-      } else if (oppFaintSwitch && res.botNextIndex === undefined) {
-        // Multiplayer opponent fainted: wait for remote peer to choose replacement
-        setOpponentMustChooseSwitch(true);
-        opponentMustChooseSwitchRef.current = true;
+      } else if (waitingForOppSwitch) {
         setIsWaitingOpponent(true);
       } else if (res.botNextIndex === undefined) {
         setIsWaitingOpponent(false);
@@ -1004,6 +1182,10 @@ export default function Arena() {
   };
 
   const resetMatch = () => {
+    battleEpochRef.current += 1;
+    pendingOpponentForcedSwitchRef.current = null;
+    pendingMyFaintSwitchRef.current = false;
+    isAnimatingRef.current = false;
     setPlayerReady(false);
     setPlayerTeam([]);
     setOpponentTeam([]);
@@ -1065,6 +1247,57 @@ export default function Arena() {
     }
   };
 
+  // Online 45s turn timer (auto-acts if player is AFK)
+  const shouldRunTurnTimer =
+    !isBotMode &&
+    phase === 'BATTLE' &&
+    !isAnimating &&
+    (mustChooseSwitch || !isWaitingOpponent);
+
+  useEffect(() => {
+    if (!shouldRunTurnTimer) {
+      setTurnTimeLeft(null);
+      return;
+    }
+
+    setTurnTimeLeft(45);
+    const interval = setInterval(() => {
+      setTurnTimeLeft((prev) => {
+        if (prev === null) return null;
+        if (prev <= 1) {
+          clearInterval(interval);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [shouldRunTurnTimer, turnCount, mustChooseSwitch]);
+
+  useEffect(() => {
+    if (turnTimeLeft !== 0 || !shouldRunTurnTimer) return;
+
+    if (mustChooseSwitchRef.current) {
+      const aliveIdx = playerTeamRef.current.findIndex((p) => !p.fainted && p.currentHp > 0);
+      if (aliveIdx !== -1) {
+        addLog('⏱️ Tempo esgotado! Troca automática realizada.', 'switch');
+        handleForcedSwitch(aliveIdx);
+      }
+    } else if (!isWaitingOpponent) {
+      const activePoke = playerTeamRef.current[playerActiveIndexRef.current];
+      const validMoves = (activePoke?.moves || [])
+        .map((m, idx) => ({ m, idx }))
+        .filter((x) => (x.m.pp ?? x.m.maxPp) > 0);
+      addLog('⏱️ Tempo esgotado! Ação automática selecionada.', 'normal');
+      if (validMoves.length > 0) {
+        handleSelectAction({ type: 'MOVE', moveIndex: validMoves[0].idx });
+      } else {
+        handleSelectAction({ type: 'STRUGGLE' });
+      }
+    }
+  }, [turnTimeLeft, shouldRunTurnTimer, isWaitingOpponent]);
+
   // Surrender / Forfeit battle
   const handleSurrender = () => {
     if (phase !== 'BATTLE') return;
@@ -1104,6 +1337,10 @@ export default function Arena() {
       peerServiceRef.current = null;
     }
 
+    battleEpochRef.current += 1;
+    pendingOpponentForcedSwitchRef.current = null;
+    pendingMyFaintSwitchRef.current = false;
+    isAnimatingRef.current = false;
     setRoomId('');
     setPhase('LOBBY');
     setPlayerTeam([]);
@@ -1195,6 +1432,7 @@ export default function Arena() {
           mustChooseSwitch={mustChooseSwitch}
           opponentMustChooseSwitch={opponentMustChooseSwitch}
           onForcedSwitch={handleForcedSwitch}
+          turnTimeLeft={turnTimeLeft}
         />
       )}
 

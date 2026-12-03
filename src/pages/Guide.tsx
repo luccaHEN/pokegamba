@@ -1,6 +1,6 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, lazy, Suspense } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Search, Filter, X, ArrowRight } from 'lucide-react';
+import { Search, Filter, X, ArrowRight, Globe, Briefcase, Compass, Apple, Bone, Disc, Dna } from 'lucide-react';
 import { COBBLEMON_EVOLUTIONS } from '../data/evolutions';
 import type { EvolutionData } from '../data/evolutions';
 import { COBBLEMON_BERRIES } from '../data/berries';
@@ -11,14 +11,49 @@ import { COBBLEMON_POKEBALLS } from '../data/pokeballs';
 import type { PokeBallData } from '../data/pokeballs';
 import { COBBLEMON_NATURES } from '../data/natures';
 import type { NatureData } from '../data/natures';
-import { BiomeAtlasView } from '../components/guide/BiomeAtlasView';
+import { ItemIcon } from '../components/ui/ItemIcon';
 
-export type GuideTab = 'atlas' | 'evolutions' | 'berries' | 'fossils' | 'pokeballs' | 'natures';
+const BiomeAtlasView = lazy(() =>
+  import('../components/guide/BiomeAtlasView').then((m) => ({ default: m.BiomeAtlasView }))
+);
 
-const VALID_TABS: GuideTab[] = ['atlas', 'evolutions', 'berries', 'fossils', 'pokeballs', 'natures'];
+const CobbleworkersGuideView = lazy(() =>
+  import('../components/guide/CobbleworkersGuideView').then((m) => ({
+    default: m.CobbleworkersGuideView
+  }))
+);
+
+export type GuideTab =
+  | 'atlas'
+  | 'cobbleworkers'
+  | 'evolutions'
+  | 'berries'
+  | 'fossils'
+  | 'pokeballs'
+  | 'natures';
+
+const VALID_TABS: GuideTab[] = [
+  'atlas',
+  'cobbleworkers',
+  'evolutions',
+  'berries',
+  'fossils',
+  'pokeballs',
+  'natures'
+];
+
+const GUIDE_TAB_ITEMS: { id: GuideTab; label: string; icon: typeof Globe }[] = [
+  { id: 'atlas', label: 'Biomas', icon: Globe },
+  { id: 'cobbleworkers', label: 'Cobbleworkers', icon: Briefcase },
+  { id: 'evolutions', label: 'Evoluções', icon: Compass },
+  { id: 'berries', label: 'Bagas', icon: Apple },
+  { id: 'fossils', label: 'Fósseis', icon: Bone },
+  { id: 'pokeballs', label: 'Poké Balls', icon: Disc },
+  { id: 'natures', label: 'Natures', icon: Dna }
+];
 
 export default function Guide() {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const rawTab = searchParams.get('tab') as GuideTab | null;
   const activeTab: GuideTab = (rawTab && VALID_TABS.includes(rawTab))
     ? rawTab
@@ -111,9 +146,32 @@ export default function Guide() {
 
   return (
     <div className="max-w-[1500px] mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+      {/* Top Horizontal Guide Navigation */}
+      <div className="bg-cobble-900/80 backdrop-blur-md p-2 rounded-2xl border border-cobble-700/70 shadow-lg overflow-x-auto custom-scrollbar">
+        <div className="flex items-center gap-1.5 min-w-max">
+          {GUIDE_TAB_ITEMS.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                onClick={() => setSearchParams({ tab: tab.id })}
+                className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap border ${
+                  isActive
+                    ? 'bg-yellow-500/15 text-yellow-300 border-yellow-400/60 shadow-sm'
+                    : 'bg-transparent text-cobble-300 border-transparent hover:bg-cobble-800/80 hover:text-white'
+                }`}
+              >
+                <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-yellow-400' : 'text-cobble-400'}`} />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
       {/* Search and Filter Bar (only for traditional guide tabs) */}
-      {activeTab !== 'atlas' && (
+      {activeTab !== 'atlas' && activeTab !== 'cobbleworkers' && (
         <div className="bg-cobble-900/80 backdrop-blur-md p-4 sm:p-5 rounded-2xl border border-cobble-700/80 shadow-lg space-y-4">
           <div className="flex flex-col md:flex-row items-center gap-4">
             {/* Search Input */}
@@ -195,7 +253,26 @@ export default function Guide() {
       {/* Content Area */}
       {activeTab === 'atlas' ? (
         /* ================= ATLAS 3D TAB ================= */
-        <BiomeAtlasView />
+        <Suspense
+          fallback={
+            <div className="flex items-center justify-center min-h-[420px]">
+              <div className="w-8 h-8 border-4 border-yellow-400 border-t-transparent rounded-full animate-spin" />
+            </div>
+          }
+        >
+          <BiomeAtlasView />
+        </Suspense>
+      ) : activeTab === 'cobbleworkers' ? (
+        /* ================= COBBLEWORKERS TAB ================= */
+        <Suspense
+          fallback={
+            <div className="flex items-center justify-center min-h-[420px]">
+              <div className="w-8 h-8 border-4 border-amber-400 border-t-transparent rounded-full animate-spin" />
+            </div>
+          }
+        >
+          <CobbleworkersGuideView />
+        </Suspense>
       ) : activeTab === 'evolutions' ? (
         /* ================= EVOLUTIONS TAB ================= */
         <div>
@@ -295,7 +372,12 @@ export default function Guide() {
                       </span>
                     </div>
 
-                    <h3 className="text-base font-bold text-white mb-2">{berry.name}</h3>
+                    <div className="flex items-center gap-2.5 mb-2">
+                      <div className="w-8 h-8 rounded-lg bg-cobble-950/90 border border-cobble-700/80 flex items-center justify-center shrink-0">
+                        <ItemIcon itemId={`cobblemon:${berry.id}_berry`} alt={berry.name} className="w-5 h-5" />
+                      </div>
+                      <h3 className="text-base font-bold text-white truncate">{berry.name}</h3>
+                    </div>
 
                     {/* Effect Card */}
                     <div className="p-2.5 rounded-xl bg-cobble-950/80 border border-cobble-800 mb-3">
@@ -346,7 +428,22 @@ export default function Guide() {
                       <span className="text-xs text-cobble-400 font-medium">Fóssil Raro</span>
                     </div>
 
-                    <h3 className="text-lg font-black text-white mb-3">{fossil.fossilName}</h3>
+                    <div className="flex items-center gap-3 mb-3">
+                      <div className="w-10 h-10 rounded-xl bg-cobble-950/90 border border-cobble-700/80 flex items-center justify-center shrink-0">
+                        {fossil.id === 'bird-dino' ? (
+                          <ItemIcon itemId="cobblemon:fossilized_bird" alt={fossil.fossilName} className="w-6 h-6" />
+                        ) : fossil.id === 'fish-dino' ? (
+                          <ItemIcon itemId="cobblemon:fossilized_fish" alt={fossil.fossilName} className="w-6 h-6" />
+                        ) : (
+                          <ItemIcon
+                            itemId={`cobblemon:${fossil.id.replace(/-/g, '_')}_fossil`}
+                            alt={fossil.fossilName}
+                            className="w-6 h-6"
+                          />
+                        )}
+                      </div>
+                      <h3 className="text-lg font-black text-white">{fossil.fossilName}</h3>
+                    </div>
 
                     {/* Pokémon Revived Box */}
                     <div className="flex items-center justify-between bg-cobble-950/80 p-3 rounded-xl border border-cobble-800 mb-4">
@@ -421,9 +518,18 @@ export default function Guide() {
                 >
                   <div>
                     {/* Header: Name & Multiplier */}
-                    <div className="flex items-center justify-between mb-3">
-                      <h3 className="text-lg font-black text-white">{ball.name}</h3>
-                      <span className="text-xs font-black px-2.5 py-1 rounded-lg bg-yellow-400/10 text-yellow-400 border border-yellow-400/30">
+                    <div className="flex items-center justify-between gap-2 mb-3">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-9 h-9 rounded-xl bg-cobble-950/90 border border-cobble-700/80 flex items-center justify-center shrink-0">
+                          <ItemIcon
+                            itemId={`cobblemon:${ball.id.replace(/-/g, '_')}`}
+                            alt={ball.name}
+                            className="w-6 h-6"
+                          />
+                        </div>
+                        <h3 className="text-lg font-black text-white truncate">{ball.name}</h3>
+                      </div>
+                      <span className="text-xs font-black px-2.5 py-1 rounded-lg bg-yellow-400/10 text-yellow-400 border border-yellow-400/30 shrink-0">
                         Taxa: {ball.catchRateMultiplier}
                       </span>
                     </div>

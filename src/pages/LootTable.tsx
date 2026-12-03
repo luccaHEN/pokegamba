@@ -5,6 +5,7 @@ import { cobblemonService } from '../services/cobblemon';
 import type { CobblemonPokemonDrops, CobblemonItemSource } from '../services/cobblemon';
 import { formatItemName } from '../utils/itemFormatter';
 import { formatPokemonType } from '../components/pokemon/PokemonTypeBadge';
+import { ItemIcon } from '../components/ui/ItemIcon';
 
 const TYPE_COLORS: Record<string, string> = {
   normal: 'bg-zinc-600/40 text-zinc-300 border-zinc-500/50',
@@ -36,25 +37,35 @@ export default function LootTable() {
 
   const [itemLootMap, setItemLootMap] = useState<Record<string, CobblemonItemSource[]>>({});
   const [pokemonDropsMap, setPokemonDropsMap] = useState<Record<number, CobblemonPokemonDrops>>({});
+  const [pastureBlacklist, setPastureBlacklist] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
 
   // Filters & Search
   const [search, setSearch] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState<'all' | 'held' | 'stone' | 'berry' | 'ball' | 'vanilla'>('all');
+  const [categoryFilter, setCategoryFilter] = useState<'all' | 'held' | 'stone' | 'berry' | 'vanilla'>('all');
+  const [pastureFilter, setPastureFilter] = useState<'all' | 'pasture' | 'combat'>('all');
   const [currentPage, setCurrentPage] = useState(1);
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
+  const [selectedItemModal, setSelectedItemModal] = useState<{
+    rawItem: string;
+    name: string;
+    inPasture: boolean;
+    sources: CobblemonItemSource[];
+  } | null>(null);
 
   useEffect(() => {
     let isMounted = true;
     async function loadData() {
       setLoading(true);
-      const [itemsData, pokemonsData] = await Promise.all([
+      const [itemsData, pokemonsData, cwData] = await Promise.all([
         cobblemonService.getAllItemLoot(),
         cobblemonService.getAllPokemonDrops(),
+        cobblemonService.getCobbleworkersData(),
       ]);
       if (isMounted) {
         setItemLootMap(itemsData);
         setPokemonDropsMap(pokemonsData);
+        setPastureBlacklist(new Set(cwData?.pastureLoot?.blacklist || []));
         setLoading(false);
       }
     }
@@ -68,10 +79,14 @@ export default function LootTable() {
   const filteredItems = useMemo(() => {
     const list = Object.keys(itemLootMap).map((rawItem) => {
       const info = formatItemName(rawItem);
-      const sources = itemLootMap[rawItem];
+      const sources = [...itemLootMap[rawItem]].sort(
+        (a, b) => b.percentage - a.percentage || a.pokemonId - b.pokemonId
+      );
+      const inPasture = !pastureBlacklist.has(rawItem);
       return {
         rawItem,
         ...info,
+        inPasture,
         sourcesCount: sources.length,
         sources,
       };
@@ -85,13 +100,17 @@ export default function LootTable() {
           item.sources.some((s) => s.pokemonName.toLowerCase().includes(search.toLowerCase()));
 
         const matchesCategory = categoryFilter === 'all' || item.category === categoryFilter;
+        const matchesPasture =
+          pastureFilter === 'all' ||
+          (pastureFilter === 'pasture' && item.inPasture) ||
+          (pastureFilter === 'combat' && !item.inPasture);
 
-        return matchesSearch && matchesCategory;
+        return matchesSearch && matchesCategory && matchesPasture;
       })
       .sort((a, b) => {
         return sortOrder === 'asc' ? a.name.localeCompare(b.name) : b.name.localeCompare(a.name);
       });
-  }, [itemLootMap, search, categoryFilter, sortOrder]);
+  }, [itemLootMap, pastureBlacklist, search, categoryFilter, pastureFilter, sortOrder]);
 
   // Filtered Pokémon (by-pokemon view)
   const filteredPokemons = useMemo(() => {
@@ -172,26 +191,46 @@ export default function LootTable() {
             )}
           </div>
 
-          {/* Category Filter (Item View only) */}
+          {/* Category & Pasture Filters (Item View only) */}
           {viewMode === 'by-item' && (
-            <div className="flex items-center gap-2 w-full md:w-auto">
-              <Filter className="w-4 h-4 text-yellow-400 flex-shrink-0" />
-              <div className="relative flex-1 md:w-64">
+            <>
+              <div className="flex items-center gap-2 w-full md:w-auto">
+                <Filter className="w-4 h-4 text-yellow-400 flex-shrink-0" />
+                <div className="relative flex-1 md:w-56">
+                  <select
+                    value={categoryFilter}
+                    onChange={(e) => {
+                      setCategoryFilter(e.target.value as any);
+                      setCurrentPage(1);
+                    }}
+                    className="w-full appearance-none bg-cobble-950 border border-cobble-700 rounded-xl pl-3.5 pr-8 py-3 text-white font-medium focus:outline-none focus:border-yellow-400 cursor-pointer text-sm"
+                  >
+                    <option value="all" className="bg-cobble-900 text-white py-1">Todas as Categorias</option>
+                    <option value="held" className="bg-cobble-900 text-white py-1">Itens de Batalha (Held)</option>
+                    <option value="stone" className="bg-cobble-900 text-white py-1">Pedras Evolutivas e Minérios</option>
+                    <option value="berry" className="bg-cobble-900 text-white py-1">Bagas (Berries)</option>
+                    <option value="vanilla" className="bg-cobble-900 text-white py-1">Itens Minecraft (Vanilla)</option>
+                  </select>
+                  <div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-cobble-400 text-xs">▼</div>
+                </div>
+              </div>
+
+              <div className="relative w-full md:w-52">
                 <select
-                  value={categoryFilter}
-                  onChange={(e) => setCategoryFilter(e.target.value as any)}
+                  value={pastureFilter}
+                  onChange={(e) => {
+                    setPastureFilter(e.target.value as any);
+                    setCurrentPage(1);
+                  }}
                   className="w-full appearance-none bg-cobble-950 border border-cobble-700 rounded-xl pl-3.5 pr-8 py-3 text-white font-medium focus:outline-none focus:border-yellow-400 cursor-pointer text-sm"
                 >
-                  <option value="all" className="bg-cobble-900 text-white py-1">Todas as Categorias</option>
-                  <option value="held" className="bg-cobble-900 text-white py-1">Itens de Batalha (Held)</option>
-                  <option value="stone" className="bg-cobble-900 text-white py-1">Pedras Evolutivas e Minérios</option>
-                  <option value="berry" className="bg-cobble-900 text-white py-1">Bagas (Berries)</option>
-                  <option value="ball" className="bg-cobble-900 text-white py-1">Pokebolas</option>
-                  <option value="vanilla" className="bg-cobble-900 text-white py-1">Itens Minecraft (Vanilla)</option>
+                  <option value="all" className="bg-cobble-900 text-white py-1">Origem: Todos</option>
+                  <option value="pasture" className="bg-cobble-900 text-white py-1">✅ Dropa na Pasture Block</option>
+                  <option value="combat" className="bg-cobble-900 text-white py-1">⚔️ Só Combate/Captura</option>
                 </select>
                 <div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-cobble-400 text-xs">▼</div>
               </div>
-            </div>
+            </>
           )}
 
           {/* Sort Button */}
@@ -225,17 +264,33 @@ export default function LootTable() {
                   <div>
                     {/* Item Title & Category */}
                     <div className="mb-3">
-                      <div className="flex items-center justify-between gap-2 mb-1">
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
                         <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-cobble-950 border border-cobble-800 text-yellow-400 uppercase tracking-wider">
                           {item.categoryLabel}
                         </span>
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded border ${
+                            item.inPasture
+                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                              : 'bg-cobble-950 text-cobble-400 border-cobble-700'
+                          }`}
+                        >
+                          {item.inPasture ? 'Pasture + Combate' : 'Só Combate'}
+                        </span>
                       </div>
-                      <h3 className="font-bold text-white text-base truncate" title={item.name}>
-                        {item.name}
-                      </h3>
-                      <p className="text-xs text-cobble-400 font-mono truncate" title={item.rawItem}>
-                        {item.rawItem}
-                      </p>
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-9 h-9 rounded-xl bg-cobble-950/90 border border-cobble-700/80 flex items-center justify-center shrink-0">
+                          <ItemIcon itemId={item.rawItem} alt={item.name} className="w-6 h-6" />
+                        </div>
+                        <div className="min-w-0">
+                          <h3 className="font-bold text-white text-base truncate" title={item.name}>
+                            {item.name}
+                          </h3>
+                          <p className="text-xs text-cobble-400 font-mono truncate" title={item.rawItem}>
+                            {item.rawItem}
+                          </p>
+                        </div>
+                      </div>
                     </div>
 
                     {/* Dropped by count tag */}
@@ -244,9 +299,9 @@ export default function LootTable() {
                       <span className="text-yellow-400 font-bold">{item.sourcesCount} Pokémon</span>
                     </div>
 
-                    {/* List of Pokémon sources preview */}
-                    <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
-                      {item.sources.map((src) => (
+                    {/* List of top 3 Pokémon sources */}
+                    <div className="space-y-1.5">
+                      {item.sources.slice(0, 3).map((src) => (
                         <Link
                           key={src.pokemonId}
                           to={`/pokemon/${src.pokemonId}`}
@@ -278,6 +333,23 @@ export default function LootTable() {
                       ))}
                     </div>
                   </div>
+
+                  {item.sourcesCount > 3 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedItemModal({
+                          rawItem: item.rawItem,
+                          name: item.name,
+                          inPasture: item.inPasture,
+                          sources: item.sources
+                        })
+                      }
+                      className="mt-3 w-full py-2 rounded-xl bg-cobble-950/70 hover:bg-cobble-800 border border-cobble-700/80 text-xs font-bold text-yellow-300 hover:text-yellow-200 transition-colors"
+                    >
+                      Ver todos ({item.sourcesCount} Pokémon)
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
@@ -345,19 +417,22 @@ export default function LootTable() {
                         return (
                           <div
                             key={idx}
-                            className="flex items-center justify-between p-2 rounded-lg bg-cobble-950/60 border border-cobble-800 text-xs"
+                            className="flex items-center justify-between gap-2 p-2 rounded-lg bg-cobble-950/60 border border-cobble-800 text-xs"
                           >
-                            <div className="min-w-0">
-                              <p className="font-semibold text-white truncate" title={itemInfo.name}>
-                                {itemInfo.name}
-                              </p>
-                              <div className="flex items-center gap-1.5 mt-0.5">
-                                <span className="text-[9px] px-1.5 py-0.2 rounded bg-cobble-900 text-yellow-400/90 font-medium border border-cobble-800">
-                                  {itemInfo.categoryLabel}
-                                </span>
-                                <span className="text-[10px] text-cobble-500 font-mono truncate" title={entry.item}>
-                                  {entry.item}
-                                </span>
+                            <div className="flex items-center gap-2 min-w-0">
+                              <ItemIcon itemId={entry.item} alt={itemInfo.name} className="w-5 h-5" />
+                              <div className="min-w-0">
+                                <p className="font-semibold text-white truncate" title={itemInfo.name}>
+                                  {itemInfo.name}
+                                </p>
+                                <div className="flex items-center gap-1.5 mt-0.5">
+                                  <span className="text-[9px] px-1.5 py-0.2 rounded bg-cobble-900 text-yellow-400/90 font-medium border border-cobble-800">
+                                    {itemInfo.categoryLabel}
+                                  </span>
+                                  <span className="text-[10px] text-cobble-500 font-mono truncate" title={entry.item}>
+                                    {entry.item}
+                                  </span>
+                                </div>
                               </div>
                             </div>
                             <div className="flex items-center gap-1.5 flex-shrink-0">
@@ -417,6 +492,72 @@ export default function LootTable() {
             Próxima
             <ChevronRight className="w-5 h-5" />
           </button>
+        </div>
+      )}
+      {/* All Pokémon Sources Modal */}
+      {selectedItemModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setSelectedItemModal(null)}
+        >
+          <div
+            className="bg-cobble-900 border border-cobble-700 rounded-2xl max-w-lg w-full max-h-[80vh] flex flex-col shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-4 border-b border-cobble-700/80 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-cobble-950 border border-cobble-700 flex items-center justify-center shrink-0">
+                  <ItemIcon itemId={selectedItemModal.rawItem} alt={selectedItemModal.name} className="w-6 h-6" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-base font-black text-white truncate">{selectedItemModal.name}</h3>
+                  <p className="text-xs font-mono text-cobble-400 truncate">
+                    {selectedItemModal.sources.length} Pokémon •{' '}
+                    {selectedItemModal.inPasture ? 'Pasture + Combate' : 'Só Combate'}
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setSelectedItemModal(null)}
+                className="p-1.5 rounded-lg text-cobble-400 hover:text-white hover:bg-cobble-800"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-4 overflow-y-auto space-y-1.5 custom-scrollbar">
+              {selectedItemModal.sources.map((src) => (
+                <Link
+                  key={src.pokemonId}
+                  to={`/pokemon/${src.pokemonId}`}
+                  className="flex items-center justify-between p-2.5 rounded-xl bg-cobble-800/50 hover:bg-yellow-500/10 border border-cobble-700/50 hover:border-yellow-500/40 transition-colors group"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="text-xs font-mono text-yellow-400/80">#{src.pokemonId}</span>
+                    <span className="text-sm font-semibold text-white group-hover:text-yellow-300 truncate">
+                      {src.pokemonName}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="text-xs px-2 py-0.5 rounded bg-cobble-900 border border-cobble-700 text-cobble-300 font-mono">
+                      x{src.quantityRange}
+                    </span>
+                    <span
+                      className={`text-xs font-bold px-2 py-0.5 rounded ${
+                        src.percentage >= 100
+                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                          : src.percentage >= 20
+                          ? 'bg-yellow-500/20 text-yellow-300 border border-yellow-500/30'
+                          : 'bg-purple-500/20 text-purple-300 border border-purple-500/30'
+                      }`}
+                    >
+                      {src.percentage}%
+                    </span>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </div>
         </div>
       )}
     </div>

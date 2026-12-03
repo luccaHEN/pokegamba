@@ -1,8 +1,8 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { 
   ArrowLeft, Ruler, Weight, Shield, Sword, Heart, Zap, ArrowUp, Sparkles, 
-  ShieldAlert, ZapOff, BarChart3, Compass, Swords, Trophy, GitFork, ChevronUp 
+  ShieldAlert, ZapOff, Compass, Swords, GitFork, Briefcase 
 } from 'lucide-react';
 import { pokeApi } from '../services/pokeapi';
 import type { Pokemon, PokemonSpecies } from '../types/pokemon';
@@ -13,10 +13,11 @@ import { SmogonBuilds } from '../components/pokemon/SmogonBuilds';
 import { PokemonAbilities } from '../components/pokemon/PokemonAbilities';
 import { PokemonLearnset } from '../components/pokemon/PokemonLearnset';
 import { CobblemonSpawns } from '../components/pokemon/CobblemonSpawns';
-import { PokemonDetailTabs, PokemonDetailSidebar } from '../components/pokemon/PokemonDetailTabs';
-import type { DetailTabItem } from '../components/pokemon/PokemonDetailTabs';
+import { CobbleworkersJobs } from '../components/pokemon/CobbleworkersJobs';
 import { REGIONAL_OBTAIN_GUIDE } from '../data/regionalForms';
 import { COBBLEMON_NATURES } from '../data/natures';
+import { TYPE_CHART, getTypeEffectiveness } from '../utils/battleEngine';
+import type { PokemonType } from '../types/battle';
 import raticateImg from '../assets/raticate.png';
 import {
   countEvolutionNodes,
@@ -33,8 +34,8 @@ export default function PokemonDetails() {
   const [pokemon, setPokemon] = useState<Pokemon | null>(null);
   const [species, setSpecies] = useState<PokemonSpecies | null>(null);
   const [evolutionTree, setEvolutionTree] = useState<EvolutionChainNode | null>(null);
-  const [weaknesses, setWeaknesses] = useState<string[]>([]);
-  const [resistances, setResistances] = useState<string[]>([]);
+  const [weaknesses, setWeaknesses] = useState<{ type: string; multiplier: number }[]>([]);
+  const [resistances, setResistances] = useState<{ type: string; multiplier: number }[]>([]);
   const [immunities, setImmunities] = useState<string[]>([]);
   
   // Variations / Regional Forms
@@ -47,111 +48,28 @@ export default function PokemonDetails() {
   const [isShiny, setIsShiny] = useState(() => searchParams.get('shiny') === 'true');
   const [loading, setLoading] = useState(true);
 
-  // Sticky Tab Navigation State
-  const [activeTab, setActiveTab] = useState<string>('section-stats');
-  const [showBackToTop, setShowBackToTop] = useState(false);
-  const isManualScrolling = useRef<boolean>(false);
-  const scrollTimeoutRef = useRef<number | null>(null);
+  // Tab Navigation State (3 clean views)
+  const [activeTab, setActiveTab] = useState<'overview' | 'pasture' | 'combat'>('overview');
 
-  const tabs = useMemo<DetailTabItem[]>(() => {
-    const list: DetailTabItem[] = [
-      { id: 'section-stats', label: 'Stats & Combate', icon: BarChart3 },
-      { id: 'section-spawns', label: 'Spawns Cobblemon', icon: Compass },
-      { id: 'section-abilities', label: 'Habilidades', icon: Sparkles },
-      { id: 'section-moves', label: 'Ataques', icon: Swords },
-      { id: 'section-smogon', label: 'Builds Smogon', icon: Trophy },
-    ];
-    if (countEvolutionNodes(evolutionTree) > 1) {
-      list.push({ id: 'section-evolution', label: 'Evoluções', icon: GitFork });
-    }
-    return list;
-  }, [evolutionTree]);
+  const calculateTypeMatchups = (p: Pokemon) => {
+    const defenderTypes = p.types.map((t) => t.type.name as PokemonType);
+    const weak: { type: string; multiplier: number }[] = [];
+    const resist: { type: string; multiplier: number }[] = [];
+    const immune: string[] = [];
 
-  const handleSelectTab = (tabId: string) => {
-    setActiveTab(tabId);
-    isManualScrolling.current = true;
-    if (scrollTimeoutRef.current) clearTimeout(scrollTimeoutRef.current);
-
-    const element = document.getElementById(tabId);
-    if (element) {
-      element.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    for (const atkType of Object.keys(TYPE_CHART) as PokemonType[]) {
+      const mult = getTypeEffectiveness(atkType, defenderTypes);
+      if (mult > 1) weak.push({ type: atkType, multiplier: mult });
+      else if (mult < 1 && mult > 0) resist.push({ type: atkType, multiplier: mult });
+      else if (mult === 0) immune.push(atkType);
     }
 
-    scrollTimeoutRef.current = window.setTimeout(() => {
-      isManualScrolling.current = false;
-    }, 800);
-  };
+    weak.sort((a, b) => b.multiplier - a.multiplier);
+    resist.sort((a, b) => a.multiplier - b.multiplier);
 
-  const handleScrollToTop = () => {
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-    setActiveTab('section-stats');
-  };
-
-  // ScrollSpy listener to sync activeTab with visible section
-  useEffect(() => {
-    const sectionIds = tabs.map(t => t.id);
-
-    const handleScroll = () => {
-      const scrollY = window.scrollY;
-      setShowBackToTop(scrollY > 400);
-
-      if (isManualScrolling.current) return;
-
-      const threshold = 220; // Distance from top below Navbar
-      let current = sectionIds[0];
-
-      for (const id of sectionIds) {
-        const el = document.getElementById(id);
-        if (el) {
-          const rect = el.getBoundingClientRect();
-          if (rect.top <= threshold) {
-            current = id;
-          }
-        }
-      }
-
-      setActiveTab(current);
-    };
-
-    window.addEventListener('scroll', handleScroll, { passive: true });
-    handleScroll();
-    return () => {
-      window.removeEventListener('scroll', handleScroll);
-      if (scrollTimeoutRef.current) clearTimeout(scrollTimeoutRef.current);
-    };
-  }, [tabs]);
-
-  const calculateTypeMatchups = async (p: Pokemon) => {
-    try {
-      const typePromises = p.types.map(t => pokeApi.getPokemonByType(t.type.name));
-      const typeDataList = await Promise.all(typePromises);
-      
-      const multipliers: Record<string, number> = {};
-      
-      typeDataList[0]?.damage_relations?.double_damage_from?.forEach((t: any) => multipliers[t.name] = 1);
-      
-      typeDataList.forEach((typeData: any) => {
-        typeData.damage_relations.double_damage_from.forEach((t: any) => multipliers[t.name] = (multipliers[t.name] || 1) * 2);
-        typeData.damage_relations.half_damage_from.forEach((t: any) => multipliers[t.name] = (multipliers[t.name] || 1) * 0.5);
-        typeData.damage_relations.no_damage_from.forEach((t: any) => multipliers[t.name] = 0);
-      });
-
-      const weak: string[] = [];
-      const resist: string[] = [];
-      const immune: string[] = [];
-
-      Object.entries(multipliers).forEach(([type, mult]) => {
-        if (mult > 1) weak.push(type);
-        if (mult < 1 && mult > 0) resist.push(type);
-        if (mult === 0) immune.push(type);
-      });
-
-      setWeaknesses(weak);
-      setResistances(resist);
-      setImmunities(immune);
-    } catch (err) {
-      console.warn('Erro ao calcular matchups:', err);
-    }
+    setWeaknesses(weak);
+    setResistances(resist);
+    setImmunities(immune);
   };
 
   const formatFormLabel = (rawName: string, baseName: string): string => {
@@ -184,7 +102,7 @@ export default function PokemonDetails() {
       const newPokemonData = await pokeApi.getPokemon(formName);
       setPokemon(newPokemonData);
       setSelectedForm(formName);
-      await calculateTypeMatchups(newPokemonData);
+      calculateTypeMatchups(newPokemonData);
     } catch (err) {
       console.error('Erro ao trocar de variação:', err);
     } finally {
@@ -249,7 +167,7 @@ export default function PokemonDetails() {
         }
 
         // Calculate Type Matchups for default form
-        await calculateTypeMatchups(p);
+        calculateTypeMatchups(p);
 
       } catch (error) {
         console.error(error);
@@ -300,95 +218,109 @@ export default function PokemonDetails() {
     : (pokemon.sprites.other['official-artwork'].front_default || pokemon.sprites.front_default);
 
   return (
-    <div className="relative max-w-4xl mx-auto space-y-6 animate-in slide-in-from-bottom-4 duration-500">
-      <Button variant="ghost" onClick={() => navigate(-1)} className="mb-2 text-cobble-300 hover:text-white">
+    <div className="relative max-w-5xl mx-auto space-y-6 animate-in slide-in-from-bottom-4 duration-500 pb-12">
+      <Button variant="ghost" onClick={() => navigate(-1)} className="text-cobble-300 hover:text-white">
         <ArrowLeft className="w-5 h-5 mr-2" /> Voltar
       </Button>
 
-      {/* Giant Main Pokémon Card - 100% Centered */}
-      <div className="w-full bg-cobble-800 rounded-[2rem] border-2 border-cobble-700 shadow-[0_20px_50px_rgba(0,0,0,0.5)]">
-        {/* Image Header with Shiny Toggle */}
-        <div className="relative h-72 rounded-t-[2rem] overflow-hidden bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-cobble-700 via-cobble-800 to-cobble-900 flex items-center justify-center">
-          <span className="absolute top-6 left-6 text-6xl font-black text-white/5 tracking-tighter">
-            #{String(pokemon.id).padStart(4, '0')}
-          </span>
-          
-          <button 
-            onClick={() => setIsShiny(!isShiny)}
-            className={cn(
-              "absolute top-6 right-6 p-3 rounded-xl font-bold flex items-center gap-2 transition-all border-2 shadow-lg",
-              isShiny ? "bg-yellow-400 text-yellow-900 border-yellow-300 hover:bg-yellow-300" : "bg-cobble-800 text-cobble-300 border-cobble-600 hover:bg-cobble-700 hover:text-yellow-400"
-            )}
-            title="Ver versão Shiny"
-          >
-            <Sparkles className="w-5 h-5" />
-            {isShiny ? 'Versão Shiny' : 'Versão Normal'}
-          </button>
+      {/* Main Pokémon Card */}
+      <div className="w-full bg-cobble-900/85 backdrop-blur-md rounded-3xl border border-cobble-700/80 shadow-2xl overflow-hidden">
+        {/* 2-Column Hero */}
+        <div className="grid grid-cols-1 md:grid-cols-12 border-b border-cobble-700/70 bg-gradient-to-br from-cobble-850 via-cobble-900 to-cobble-950">
+          {/* Left: Sprite Stage */}
+          <div className="md:col-span-5 relative p-6 sm:p-8 flex items-center justify-center bg-[radial-gradient(circle_at_center,_rgba(51,65,85,0.35),_transparent_70%)] border-b md:border-b-0 md:border-r border-cobble-700/60">
+            <span className="absolute top-4 left-5 text-4xl font-black font-mono text-white/10 tracking-tighter select-none">
+              #{String(pokemon.id).padStart(4, '0')}
+            </span>
 
-          <img 
-            key={currentSprite}
-            src={currentSprite} 
-            alt={pokemon.name}
-            className="h-64 w-64 object-contain drop-shadow-[0_15px_15px_rgba(0,0,0,0.6)] z-10 hover:scale-110 transition-transform duration-500 animate-in zoom-in-95"
-          />
-        </div>
-
-        <div className="p-8 md:p-10 space-y-12">
-          {/* Header Info */}
-          <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
-            <div>
-              <h1 className="text-5xl font-black capitalize mb-4 text-white drop-shadow-sm">{pokemon.name.replace('-', ' ')}</h1>
-              <div className="flex gap-4">
-                {pokemon.types.map(t => (
-                  <PokemonTypeBadge key={t.type.name} type={t.type.name} className="px-4 py-1.5 text-sm shadow-md" />
-                ))}
-              </div>
-              {nextEvolutions.length > 0 && (
-                <div className="mt-4 flex flex-wrap gap-2">
-                  {nextEvolutions.map((nextEvo) => {
-                    const req = formatEvolutionDetail(nextEvo.evolutionDetails);
-                    return (
-                      <Link
-                        key={nextEvo.speciesId}
-                        to={`/pokemon/${nextEvo.pokemon.id}`}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cobble-900/90 border border-yellow-500/40 text-xs font-bold text-yellow-200 hover:border-yellow-400 hover:bg-cobble-900 transition-all shadow-sm"
-                      >
-                        <GitFork className="w-3.5 h-3.5 text-yellow-400 shrink-0" />
-                        <span>
-                          Evolui para{' '}
-                          <span className="capitalize text-white">
-                            {nextEvo.pokemon.name.replace('-', ' ')}
-                          </span>
-                          {req && <span className="text-yellow-400"> ({req})</span>}
-                        </span>
-                      </Link>
-                    );
-                  })}
-                </div>
+            <button
+              onClick={() => setIsShiny(!isShiny)}
+              className={cn(
+                "absolute top-4 right-4 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all border shadow-md z-20",
+                isShiny
+                  ? "bg-yellow-400 text-yellow-950 border-yellow-300 hover:bg-yellow-300"
+                  : "bg-cobble-800/90 text-cobble-300 border-cobble-600 hover:bg-cobble-700 hover:text-yellow-400"
               )}
-            </div>
-            
-            <div className="flex gap-6 bg-cobble-900/80 p-5 rounded-2xl border border-cobble-700 shadow-inner">
-              <div className="text-center">
-                <Ruler className="w-6 h-6 mx-auto mb-2 text-cobble-400" />
-                <span className="text-base font-bold text-white">{pokemon.height / 10} m</span>
-              </div>
-              <div className="w-px bg-cobble-700"></div>
-              <div className="text-center">
-                <Weight className="w-6 h-6 mx-auto mb-2 text-cobble-400" />
-                <span className="text-base font-bold text-white">{pokemon.weight / 10} kg</span>
-              </div>
-            </div>
+              title="Ver versão Shiny"
+            >
+              <Sparkles className="w-4 h-4" />
+              {isShiny ? 'Shiny' : 'Normal'}
+            </button>
+
+            <img
+              key={currentSprite}
+              src={currentSprite}
+              alt={pokemon.name}
+              className="h-52 w-52 sm:h-60 sm:w-60 object-contain drop-shadow-[0_14px_18px_rgba(0,0,0,0.65)] z-10 hover:scale-105 transition-transform duration-300"
+            />
           </div>
 
+          {/* Right: Core Identity & Quick Info */}
+          <div className="md:col-span-7 p-6 sm:p-8 flex flex-col justify-between gap-5">
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h1 className="text-3xl sm:text-4xl font-black capitalize text-white tracking-tight">
+                  {pokemon.name.replace('-', ' ')}
+                </h1>
+                <div className="flex items-center gap-3 bg-cobble-950/70 px-3.5 py-2 rounded-xl border border-cobble-700/70 text-xs font-mono">
+                  <span className="flex items-center gap-1.5 text-cobble-200">
+                    <Ruler className="w-3.5 h-3.5 text-cobble-400" />
+                    {pokemon.height / 10} m
+                  </span>
+                  <span className="text-cobble-700">|</span>
+                  <span className="flex items-center gap-1.5 text-cobble-200">
+                    <Weight className="w-3.5 h-3.5 text-cobble-400" />
+                    {pokemon.weight / 10} kg
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {pokemon.types.map(t => (
+                  <PokemonTypeBadge key={t.type.name} type={t.type.name} className="px-3.5 py-1 text-xs shadow-sm" />
+                ))}
+              </div>
+
+              <p className="text-sm sm:text-base text-cobble-200 italic border-l-2 border-yellow-400/70 pl-4 py-1 bg-cobble-950/40 rounded-r-xl">
+                "{description}"
+              </p>
+            </div>
+
+            {nextEvolutions.length > 0 && (
+              <div className="flex flex-wrap gap-2 pt-1">
+                {nextEvolutions.map((nextEvo) => {
+                  const req = formatEvolutionDetail(nextEvo.evolutionDetails);
+                  return (
+                    <Link
+                      key={nextEvo.speciesId}
+                      to={`/pokemon/${nextEvo.pokemon.id}`}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cobble-950/80 border border-yellow-500/40 text-xs font-bold text-yellow-200 hover:border-yellow-400 hover:bg-cobble-800 transition-all"
+                    >
+                      <GitFork className="w-3.5 h-3.5 text-yellow-400 shrink-0" />
+                      <span>
+                        Evolui para{' '}
+                        <span className="capitalize text-white">
+                          {nextEvo.pokemon.name.replace('-', ' ')}
+                        </span>
+                        {req && <span className="text-yellow-400"> ({req})</span>}
+                      </span>
+                    </Link>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="p-6 sm:p-8 space-y-6">
           {/* Regional Forms / Variations Selector */}
           {varieties.length > 1 && (
-            <div className="p-5 rounded-2xl bg-cobble-900/70 border border-cobble-700 shadow-inner space-y-3">
-              <div className="text-xs font-bold uppercase tracking-wider text-yellow-400 flex items-center justify-between">
+            <div className="p-4 sm:p-5 rounded-2xl bg-cobble-950/60 border border-cobble-700/80 space-y-3">
+              <div className="text-xs font-bold uppercase tracking-wider text-yellow-400 flex flex-wrap items-center justify-between gap-2">
                 <span>Variações & Formas Regionais</span>
                 <span className="text-cobble-400 font-normal">Selecione para alternar atributos, tipos e sprites</span>
               </div>
-              <div className="flex flex-wrap gap-2 pt-1">
+              <div className="flex flex-wrap gap-2">
                 {varieties.map((v) => {
                   const isActive = selectedForm === v.name;
                   return (
@@ -396,9 +328,9 @@ export default function PokemonDetails() {
                       key={v.name}
                       onClick={() => handleSwitchForm(v.name)}
                       className={cn(
-                        "px-4 py-2 rounded-xl text-xs font-bold transition-all border shadow-sm",
+                        "px-3.5 py-2 rounded-xl text-xs font-bold transition-all border",
                         isActive
-                          ? "bg-gradient-to-r from-yellow-400 to-yellow-500 text-yellow-950 border-yellow-300 shadow-yellow-500/20 scale-105"
+                          ? "bg-yellow-400 text-yellow-950 border-yellow-300 shadow-md"
                           : "bg-cobble-800 text-cobble-300 border-cobble-700 hover:border-yellow-400/50 hover:text-white"
                       )}
                     >
@@ -408,14 +340,13 @@ export default function PokemonDetails() {
                 })}
               </div>
 
-              {/* How to Obtain this variation Guide Card */}
               {selectedForm && REGIONAL_OBTAIN_GUIDE[selectedForm] && (
-                <div className="mt-3 p-4 rounded-xl bg-cobble-950/80 border border-yellow-500/40 space-y-2">
+                <div className="mt-2 p-3.5 rounded-xl bg-cobble-900/90 border border-yellow-500/30 space-y-1.5">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-black uppercase tracking-wider text-yellow-400">
-                      Como Obter no Cobblemon / Minecraft:
+                      Como Obter no Cobbleverse:
                     </span>
-                    <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-cobble-900 text-cobble-300 border border-cobble-800">
+                    <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-cobble-950 text-cobble-300 border border-cobble-800">
                       Região: {REGIONAL_OBTAIN_GUIDE[selectedForm].region}
                     </span>
                   </div>
@@ -430,18 +361,61 @@ export default function PokemonDetails() {
             </div>
           )}
 
-          <p className="text-xl text-cobble-200 italic border-l-4 border-blue-500 pl-6 py-2 font-medium bg-gradient-to-r from-blue-500/10 to-transparent rounded-r-xl">
-            "{description}"
-          </p>
+          {/* 3 Clean Interactive Tabs */}
+          <div className="flex flex-wrap gap-2 p-1.5 rounded-2xl bg-cobble-950/80 border border-cobble-700/70">
+            {[
+              { id: 'overview' as const, label: 'Visão Geral & Spawns', icon: Compass },
+              { id: 'pasture' as const, label: 'Pasture & Drops', icon: Briefcase },
+              { id: 'combat' as const, label: 'Combate & Builds', icon: Swords }
+            ].map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={cn(
+                    'flex-1 min-w-[150px] flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all border',
+                    isActive
+                      ? 'bg-yellow-500/15 text-yellow-300 border-yellow-400/60 shadow-sm'
+                      : 'bg-transparent text-cobble-300 border-transparent hover:bg-cobble-800/70 hover:text-white'
+                  )}
+                >
+                  <Icon className={cn('w-4 h-4', isActive ? 'text-yellow-400' : 'text-cobble-400')} />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
 
-          {/* Sticky Tab Navigation */}
-          <PokemonDetailTabs
-            tabs={tabs}
-            activeTab={activeTab}
-            onSelectTab={handleSelectTab}
-          />
+          {activeTab === 'overview' && (
+            <div className="space-y-8 animate-in fade-in duration-200">
+              <CobblemonSpawns pokemonId={pokemon.id} pokemonName={pokemon.name} />
 
-          <div id="section-stats" className="scroll-mt-20 grid md:grid-cols-2 gap-10">
+              <div className="pt-6 border-t border-cobble-700/70">
+                <PokemonAbilities abilities={pokemon.abilities} />
+              </div>
+
+              {evolutionTree && countEvolutionNodes(evolutionTree) > 1 && (
+                <div className="pt-6 border-t border-cobble-700/70">
+                  <h3 className="text-xl font-black mb-6 text-center text-white">Linha Evolutiva</h3>
+                  <div className="flex justify-center items-center bg-cobble-950/50 p-6 rounded-2xl border border-cobble-700/60 overflow-x-auto">
+                    <EvolutionBranch node={evolutionTree} currentSpeciesId={species.id} />
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeTab === 'pasture' && (
+            <div className="animate-in fade-in duration-200">
+              <CobbleworkersJobs pokemonId={pokemon.id} pokemonName={pokemon.name} />
+            </div>
+          )}
+
+          {activeTab === 'combat' && (
+            <div className="space-y-8 animate-in fade-in duration-200">
+              <div className="grid md:grid-cols-2 gap-8">
             {/* Stats */}
             <div>
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
@@ -538,27 +512,53 @@ export default function PokemonDetails() {
             {/* Combat Matchups */}
             <div className="space-y-6">
               <h3 className="text-2xl font-black mb-6 flex items-center text-white">
-                Combate (Vantagens)
+                Combate (Dano Recebido)
               </h3>
               
               <div className="bg-red-500/10 border-2 border-red-500/20 rounded-2xl p-5">
                 <h4 className="font-bold text-red-400 mb-3 flex items-center text-sm uppercase tracking-wider">
-                  <ShieldAlert className="w-4 h-4 mr-2" /> Fraquezas (Leva 2x ou 4x dano)
+                  <ShieldAlert className="w-4 h-4 mr-2" /> Fraquezas (Dano Recebido)
                 </h4>
                 <div className="flex flex-wrap gap-2">
                   {weaknesses.length > 0 ? weaknesses.map(w => (
-                    <PokemonTypeBadge key={w} type={w} />
+                    <div
+                      key={w.type}
+                      className="inline-flex items-center gap-1.5 bg-cobble-950/80 border border-red-500/30 rounded-xl p-1 pr-2.5"
+                    >
+                      <PokemonTypeBadge type={w.type} />
+                      <span
+                        className={cn(
+                          'text-xs font-mono font-black',
+                          w.multiplier >= 4 ? 'text-red-300' : 'text-amber-300'
+                        )}
+                      >
+                        {w.multiplier}x
+                      </span>
+                    </div>
                   )) : <span className="text-cobble-400 text-sm font-bold">Nenhuma fraqueza extrema!</span>}
                 </div>
               </div>
 
               <div className="bg-green-500/10 border-2 border-green-500/20 rounded-2xl p-5">
                 <h4 className="font-bold text-green-400 mb-3 flex items-center text-sm uppercase tracking-wider">
-                  <Shield className="w-4 h-4 mr-2" /> Resistências (Leva metade do dano)
+                  <Shield className="w-4 h-4 mr-2" /> Resistências (Dano Reduzido)
                 </h4>
                 <div className="flex flex-wrap gap-2">
                   {resistances.length > 0 ? resistances.map(r => (
-                    <PokemonTypeBadge key={r} type={r} />
+                    <div
+                      key={r.type}
+                      className="inline-flex items-center gap-1.5 bg-cobble-950/80 border border-emerald-500/30 rounded-xl p-1 pr-2.5"
+                    >
+                      <PokemonTypeBadge type={r.type} />
+                      <span
+                        className={cn(
+                          'text-xs font-mono font-black',
+                          r.multiplier <= 0.25 ? 'text-emerald-300' : 'text-green-400'
+                        )}
+                      >
+                        {r.multiplier}x
+                      </span>
+                    </div>
                   )) : <span className="text-cobble-400 text-sm font-bold">Nenhuma resistência.</span>}
                 </div>
               </div>
@@ -566,11 +566,17 @@ export default function PokemonDetails() {
               {immunities.length > 0 && (
                 <div className="bg-cobble-900 border-2 border-cobble-700 rounded-2xl p-5">
                   <h4 className="font-bold text-cobble-300 mb-3 flex items-center text-sm uppercase tracking-wider">
-                    <ZapOff className="w-4 h-4 mr-2" /> Imunidades (Não leva dano)
+                    <ZapOff className="w-4 h-4 mr-2" /> Imunidades (0x Dano)
                   </h4>
                   <div className="flex flex-wrap gap-2">
                     {immunities.map(i => (
-                      <PokemonTypeBadge key={i} type={i} />
+                      <div
+                        key={i}
+                        className="inline-flex items-center gap-1.5 bg-cobble-950/80 border border-cobble-700 rounded-xl p-1 pr-2.5"
+                      >
+                        <PokemonTypeBadge type={i} />
+                        <span className="text-xs font-mono font-black text-cobble-400">0x</span>
+                      </div>
                     ))}
                   </div>
                 </div>
@@ -578,69 +584,17 @@ export default function PokemonDetails() {
             </div>
           </div>
 
-          {/* Cobblemon Minecraft Spawns Section */}
-          <div id="section-spawns" className="scroll-mt-20 pt-8 border-t border-cobble-700">
-            <CobblemonSpawns pokemonId={pokemon.id} pokemonName={pokemon.name} />
-          </div>
-
-          {/* Natural Abilities Section */}
-          <div id="section-abilities" className="scroll-mt-20 pt-8 border-t border-cobble-700">
-            <PokemonAbilities abilities={pokemon.abilities} />
-          </div>
-
-          {/* Learnset / Moves Section */}
-          <div id="section-moves" className="scroll-mt-20 pt-8 border-t border-cobble-700">
-            <PokemonLearnset moves={pokemon.moves} />
-          </div>
-
-          {/* Smogon Competitive Builds */}
-          <div id="section-smogon" className="scroll-mt-20 pt-8 border-t border-cobble-700">
+          <div className="pt-6 border-t border-cobble-700/70">
             <SmogonBuilds pokemonName={pokemon.name} />
           </div>
 
-          {/* Evolution Chain */}
-          {evolutionTree && countEvolutionNodes(evolutionTree) > 1 && (
-            <div id="section-evolution" className="scroll-mt-20 pt-8 border-t border-cobble-700">
-              <h3 className="text-2xl font-black mb-8 text-center text-white">Linha Evolutiva</h3>
-              <div className="flex justify-center items-center bg-cobble-900/50 p-6 md:p-8 rounded-3xl border border-cobble-700/50 shadow-inner overflow-x-auto">
-                <EvolutionBranch node={evolutionTree} currentSpeciesId={species.id} />
-              </div>
-            </div>
+          <div className="pt-6 border-t border-cobble-700/70">
+            <PokemonLearnset moves={pokemon.moves} />
+          </div>
+        </div>
           )}
-
         </div>
       </div>
-
-      {/* Sticky Desktop Rail - Positioned beside the centered card, descends as user scrolls */}
-      <div className="hidden xl:block absolute left-full ml-6 top-16 bottom-0 w-60 xl:w-64 pointer-events-none">
-        <div className="sticky top-24 pointer-events-auto">
-          <PokemonDetailSidebar
-            tabs={tabs}
-            activeTab={activeTab}
-            onSelectTab={handleSelectTab}
-            pokemonName={pokemon.name}
-            pokemonId={pokemon.id}
-            spriteUrl={isRaticate ? raticateImg : (pokemon.sprites.front_default || currentSprite)}
-            onScrollToTop={handleScrollToTop}
-          />
-        </div>
-      </div>
-
-      {/* Floating Back to Top Button for mobile/compact viewports */}
-      <button
-        type="button"
-        onClick={handleScrollToTop}
-        className={cn(
-          "xl:hidden fixed bottom-6 right-6 z-40 p-3 rounded-full shadow-2xl transition-all duration-300 cursor-pointer",
-          "bg-gradient-to-r from-yellow-400 to-yellow-500 text-yellow-950 font-black",
-          "border-2 border-yellow-300 hover:scale-110 active:scale-95 hover:shadow-yellow-500/30",
-          showBackToTop ? "opacity-100 translate-y-0" : "opacity-0 translate-y-6 pointer-events-none"
-        )}
-        title="Voltar ao topo"
-        aria-label="Voltar ao topo da página"
-      >
-        <ChevronUp className="w-6 h-6 stroke-[3]" />
-      </button>
     </div>
   );
 }
