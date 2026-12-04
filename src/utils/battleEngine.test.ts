@@ -1,5 +1,13 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { calculateDamage, getTypeEffectiveness, getRandomTeam } from './battleEngine';
+import {
+  calculateDamage,
+  getTypeEffectiveness,
+  getRandomTeam,
+  getEffectiveStat,
+  applyStatusCondition,
+  applyStatChanges,
+  processEndOfTurnStatus,
+} from './battleEngine';
 import type { BattleMove, BattlePokemon } from '../types/battle';
 
 function makePokemon(overrides: Partial<BattlePokemon> = {}): BattlePokemon {
@@ -120,5 +128,46 @@ describe('getRandomTeam', () => {
         expect(m.pp).toBe(m.maxPp);
       }
     }
+  });
+});
+
+describe('status & stat stages', () => {
+  it('halves physical attack on burn and speed on paralysis', () => {
+    const burned = makePokemon({ status: 'burn', stats: { hp: 100, attack: 100, defense: 80, spAttack: 80, spDefense: 80, speed: 100 } });
+    const paralyzed = makePokemon({ status: 'paralysis', stats: { hp: 100, attack: 100, defense: 80, spAttack: 80, spDefense: 80, speed: 100 } });
+
+    expect(getEffectiveStat(burned, 'attack')).toBe(50);
+    expect(getEffectiveStat(paralyzed, 'speed')).toBe(50);
+  });
+
+  it('respects type immunities when applying status', () => {
+    const fire = makePokemon({ types: ['fire'] });
+    const electric = makePokemon({ types: ['electric'] });
+    const steel = makePokemon({ types: ['steel'] });
+
+    expect(applyStatusCondition(fire, 'burn')).toBe(false);
+    expect(applyStatusCondition(electric, 'paralysis')).toBe(false);
+    expect(applyStatusCondition(steel, 'toxic')).toBe(false);
+    expect(applyStatusCondition(fire, 'paralysis')).toBe(true);
+    expect(fire.status).toBe('paralysis');
+  });
+
+  it('clamps stat stages between -6 and +6', () => {
+    const poke = makePokemon();
+    applyStatChanges(poke, { attack: 2 });
+    expect(getEffectiveStat(poke, 'attack')).toBe(160);
+
+    applyStatChanges(poke, { attack: 10 });
+    expect(poke.statStages?.attack).toBe(6);
+  });
+
+  it('escalates toxic damage each turn', () => {
+    const poke = makePokemon({ maxHp: 160, currentHp: 160 });
+    applyStatusCondition(poke, 'toxic');
+
+    const t1 = processEndOfTurnStatus(poke);
+    expect(t1.damage).toBe(10);
+    const t2 = processEndOfTurnStatus(poke);
+    expect(t2.damage).toBe(20);
   });
 });

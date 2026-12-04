@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect, lazy, Suspense } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Search, Filter, X, ArrowRight, Globe, Briefcase, Swords, Compass, Apple, Bone, Disc, Dna, MapPin } from 'lucide-react';
+import { Search, Filter, X, ArrowRight, Globe, Briefcase, Swords, Compass, Apple, Bone, Disc, Dna, MapPin, Shield } from 'lucide-react';
 import { COBBLEMON_EVOLUTIONS } from '../data/evolutions';
 import type { EvolutionData } from '../data/evolutions';
 import { COBBLEMON_BERRIES } from '../data/berries';
@@ -30,10 +30,17 @@ const RaidsGuideView = lazy(() =>
   }))
 );
 
+const TypeChartGuideView = lazy(() =>
+  import('../components/guide/TypeChartGuideView').then((m) => ({
+    default: m.TypeChartGuideView
+  }))
+);
+
 export type GuideTab =
   | 'atlas'
   | 'cobbleworkers'
   | 'raids'
+  | 'types'
   | 'evolutions'
   | 'berries'
   | 'fossils'
@@ -44,6 +51,7 @@ const VALID_TABS: GuideTab[] = [
   'atlas',
   'cobbleworkers',
   'raids',
+  'types',
   'evolutions',
   'berries',
   'fossils',
@@ -55,6 +63,7 @@ const GUIDE_TAB_ITEMS: { id: GuideTab; label: string; icon: typeof Globe }[] = [
   { id: 'atlas', label: 'Biomas', icon: Globe },
   { id: 'cobbleworkers', label: 'Cobbleworkers', icon: Briefcase },
   { id: 'raids', label: 'Raids', icon: Swords },
+  { id: 'types', label: 'Tipos', icon: Shield },
   { id: 'evolutions', label: 'Evoluções', icon: Compass },
   { id: 'berries', label: 'Bagas', icon: Apple },
   { id: 'fossils', label: 'Fósseis', icon: Bone },
@@ -69,12 +78,12 @@ export default function Guide() {
     ? rawTab
     : 'atlas';
 
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(() => searchParams.get('q') || '');
 
-  // Reset search on tab change
+  // Sync search with ?q= or reset on tab change
   useEffect(() => {
-    setSearch('');
-  }, [activeTab]);
+    setSearch(searchParams.get('q') || '');
+  }, [activeTab, searchParams]);
 
   // Evolution filters
   const [evolutionMethodFilter, setEvolutionMethodFilter] = useState<'all' | 'pedra' | 'amizade' | 'troca' | 'condicao'>('all');
@@ -182,7 +191,7 @@ export default function Guide() {
       </div>
 
       {/* Search and Filter Bar (only for traditional guide tabs) */}
-      {activeTab !== 'atlas' && activeTab !== 'cobbleworkers' && activeTab !== 'raids' && (
+      {activeTab !== 'atlas' && activeTab !== 'cobbleworkers' && activeTab !== 'raids' && activeTab !== 'types' && (
         <div className="bg-cobble-900/80 backdrop-blur-md p-4 sm:p-5 rounded-2xl border border-cobble-700/80 shadow-lg space-y-4">
           <div className="flex flex-col md:flex-row items-center gap-4">
             {/* Search Input */}
@@ -294,6 +303,17 @@ export default function Guide() {
           }
         >
           <RaidsGuideView />
+        </Suspense>
+      ) : activeTab === 'types' ? (
+        /* ================= TYPE CHART TAB ================= */
+        <Suspense
+          fallback={
+            <div className="flex items-center justify-center min-h-[420px]">
+              <div className="w-8 h-8 border-4 border-yellow-400 border-t-transparent rounded-full animate-spin" />
+            </div>
+          }
+        >
+          <TypeChartGuideView />
         </Suspense>
       ) : activeTab === 'evolutions' ? (
         /* ================= EVOLUTIONS TAB ================= */

@@ -1,9 +1,12 @@
-import { useState } from 'react';
+import { useState, lazy, Suspense } from 'react';
 import { BIOME_ZONES } from '../../data/biomes';
 import type { BiomeZone } from '../../data/biomes';
-import { BiomePlanet3D } from './BiomePlanet3D';
 import { BiomePopulationDrawer } from './BiomePopulationDrawer';
 import { Globe, LayoutGrid, Sparkles, ChevronRight, Layers } from 'lucide-react';
+
+const BiomePlanet3D = lazy(() =>
+  import('./BiomePlanet3D').then((m) => ({ default: m.BiomePlanet3D }))
+);
 
 export function BiomeAtlasView() {
   const [selectedZone, setSelectedZone] = useState<BiomeZone | null>(null);
@@ -66,10 +69,18 @@ export function BiomeAtlasView() {
       {/* Main View Area: 3D Planet or 2D Cards Grid */}
       {viewMode === '3d' ? (
         <div className="space-y-4">
-          <BiomePlanet3D
-            selectedZone={selectedZone}
-            onSelectZone={handleSelectZone}
-          />
+          <Suspense
+            fallback={
+              <div className="flex items-center justify-center min-h-[420px] bg-cobble-950/60 rounded-2xl border border-cobble-800">
+                <div className="w-8 h-8 border-4 border-yellow-400 border-t-transparent rounded-full animate-spin" />
+              </div>
+            }
+          >
+            <BiomePlanet3D
+              selectedZone={selectedZone}
+              onSelectZone={handleSelectZone}
+            />
+          </Suspense>
 
           {/* Quick Biome Navigator Carousel / Grid below the 3D Planet */}
           <div className="bg-cobble-900/60 p-4 rounded-2xl border border-cobble-800">

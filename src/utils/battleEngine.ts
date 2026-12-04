@@ -1,5 +1,122 @@
-import type { BattlePokemon, BattleMove, PokemonType } from '../types/battle';
+import type {
+  BattlePokemon,
+  BattleMove,
+  PokemonType,
+  StatStages,
+  StatusCondition,
+} from '../types/battle';
 import { FULL_ROSTER, type RosterEntry } from '../data/battleRoster';
+
+export function createEmptyStatStages(): StatStages {
+  return {
+    attack: 0,
+    defense: 0,
+    spAttack: 0,
+    spDefense: 0,
+    speed: 0,
+  };
+}
+
+export function getStageMultiplier(stage: number): number {
+  const clamped = Math.max(-6, Math.min(6, stage));
+  return clamped >= 0 ? (2 + clamped) / 2 : 2 / (2 - clamped);
+}
+
+export function getEffectiveStat(pokemon: BattlePokemon, stat: keyof StatStages): number {
+  const base = pokemon.stats[stat];
+  const stage = pokemon.statStages?.[stat] ?? 0;
+  let value = Math.floor(base * getStageMultiplier(stage));
+
+  if (stat === 'speed' && pokemon.status === 'paralysis') {
+    value = Math.floor(value * 0.5);
+  }
+  if (stat === 'attack' && pokemon.status === 'burn') {
+    value = Math.floor(value * 0.5);
+  }
+
+  return Math.max(1, value);
+}
+
+export function canApplyStatus(target: BattlePokemon, status: StatusCondition): boolean {
+  if (target.fainted || target.currentHp <= 0 || target.status) return false;
+  if (status === 'burn' && target.types.includes('fire')) return false;
+  if (status === 'paralysis' && target.types.includes('electric')) return false;
+  if ((status === 'poison' || status === 'toxic') && (target.types.includes('poison') || target.types.includes('steel'))) {
+    return false;
+  }
+  if (status === 'freeze' && target.types.includes('ice')) return false;
+  return true;
+}
+
+export function applyStatusCondition(target: BattlePokemon, status: StatusCondition): boolean {
+  if (!canApplyStatus(target, status)) return false;
+  target.status = status;
+  if (status === 'sleep') {
+    target.sleepTurns = Math.floor(Math.random() * 3) + 1;
+  } else if (status === 'toxic') {
+    target.toxicCounter = 1;
+  }
+  return true;
+}
+
+export function applyStatChanges(
+  target: BattlePokemon,
+  changes: Partial<StatStages>
+): { stat: keyof StatStages; delta: number; capped: boolean }[] {
+  if (!target.statStages) {
+    target.statStages = createEmptyStatStages();
+  }
+  const results: { stat: keyof StatStages; delta: number; capped: boolean }[] = [];
+  for (const [key, rawDelta] of Object.entries(changes) as [keyof StatStages, number | undefined][]) {
+    if (!rawDelta) continue;
+    const prev = target.statStages[key] ?? 0;
+    const next = Math.max(-6, Math.min(6, prev + rawDelta));
+    target.statStages[key] = next;
+    const actualDelta = next - prev;
+    results.push({
+      stat: key,
+      delta: actualDelta,
+      capped: actualDelta === 0,
+    });
+  }
+  return results;
+}
+
+export function processEndOfTurnStatus(pokemon: BattlePokemon): {
+  damage: number;
+  fainted: boolean;
+  label: string | null;
+} {
+  if (pokemon.fainted || pokemon.currentHp <= 0 || !pokemon.status) {
+    return { damage: 0, fainted: false, label: null };
+  }
+
+  let damage = 0;
+  let label: string | null = null;
+
+  if (pokemon.status === 'burn') {
+    damage = Math.max(1, Math.floor(pokemon.maxHp / 16));
+    label = 'queimadura';
+  } else if (pokemon.status === 'poison') {
+    damage = Math.max(1, Math.floor(pokemon.maxHp / 8));
+    label = 'envenenamento';
+  } else if (pokemon.status === 'toxic') {
+    const counter = pokemon.toxicCounter ?? 1;
+    damage = Math.max(1, Math.floor((pokemon.maxHp * counter) / 16));
+    pokemon.toxicCounter = Math.min(15, counter + 1);
+    label = 'envenenamento grave';
+  }
+
+  if (damage > 0) {
+    pokemon.currentHp = Math.max(0, pokemon.currentHp - damage);
+    if (pokemon.currentHp <= 0) {
+      pokemon.currentHp = 0;
+      pokemon.fainted = true;
+    }
+  }
+
+  return { damage, fainted: pokemon.fainted, label };
+}
 
 // 18 Pokemon Types Weakness / Resistance Chart
 export const TYPE_CHART: Record<PokemonType, Partial<Record<PokemonType, number>>> = {
@@ -52,8 +169,8 @@ export function calculateDamage(
 
   const level = attacker.level || 50;
   const isSpecial = move.damageClass === 'special';
-  const atk = isSpecial ? attacker.stats.spAttack : attacker.stats.attack;
-  const def = isSpecial ? defender.stats.spDefense : defender.stats.defense;
+  const atk = getEffectiveStat(attacker, isSpecial ? 'spAttack' : 'attack');
+  const def = getEffectiveStat(defender, isSpecial ? 'spDefense' : 'defense');
 
   // Base formula
   let baseDamage = Math.floor(Math.floor((Math.floor((2 * level) / 5 + 2) * move.power * atk) / def) / 50) + 2;

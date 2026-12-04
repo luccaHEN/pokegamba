@@ -1,12 +1,13 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import type { LotteryHistorySession } from '../types/pokemon';
 import { Link } from 'react-router-dom';
 import { Button } from '../components/ui/Button';
-import { Trash2, Dices, Calendar, Share2, Check, Users, Image as ImageIcon, RefreshCw } from 'lucide-react';
+import { Trash2, Dices, Calendar, Share2, Check, Users, Image as ImageIcon, RefreshCw, Search, X } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { formatLotteryForDiscord, copyToClipboard } from '../utils/discord';
 import { generateLotteryCardImage, copyImageBlobToClipboard, downloadImageBlob } from '../utils/cardGenerator';
+import { cn } from '../utils/cn';
 import raticateImg from '../assets/raticate.png';
 
 export default function History() {
@@ -15,6 +16,37 @@ export default function History() {
   const [copiedSessionId, setCopiedSessionId] = useState<string | null>(null);
   const [copiedImageSessionId, setCopiedImageSessionId] = useState<string | null>(null);
   const [generatingImageSessionId, setGeneratingImageSessionId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [trainerFilter, setTrainerFilter] = useState<string>('all');
+
+  const trainerCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const s of history) {
+      for (const p of s.participants || []) {
+        counts.set(p, (counts.get(p) || 0) + 1);
+      }
+    }
+    return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+  }, [history]);
+
+  const filteredHistory = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return history.filter((rawSession: any) => {
+      const participants: string[] = rawSession.participants || [];
+      if (trainerFilter !== 'all' && !participants.includes(trainerFilter)) {
+        return false;
+      }
+      if (!q) return true;
+      const pokemons = rawSession.pokemons || (rawSession.pokemon ? [rawSession.pokemon] : []);
+      const matchesPoke = pokemons.some((p: any) => (p.name || '').toLowerCase().includes(q));
+      const matchesTrainer = participants.some((t) => t.toLowerCase().includes(q));
+      return matchesPoke || matchesTrainer;
+    });
+  }, [history, searchQuery, trainerFilter]);
+
+  const removeSession = (id: string) => {
+    setHistory(history.filter((s) => s.id !== id));
+  };
 
   const clearHistory = () => {
     setShowConfirm(true);
@@ -121,7 +153,68 @@ export default function History() {
         </div>
       ) : (
         <div className="space-y-6">
-          {history.map((rawSession: any) => {
+          {/* Search & Trainer Filter Bar */}
+          <div className="bg-cobble-800/90 border border-cobble-700 rounded-xl p-4 space-y-3">
+            <div className="relative">
+              <Search className="w-4 h-4 text-cobble-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Filtrar por Pokémon ou treinador..."
+                className="w-full bg-cobble-950/80 border border-cobble-700 focus:border-yellow-400 rounded-xl pl-10 pr-9 py-2.5 text-sm text-white placeholder-cobble-400 outline-none"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-cobble-400 hover:text-white cursor-pointer"
+                  aria-label="Limpar busca"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+
+            {trainerCounts.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setTrainerFilter('all')}
+                  className={cn(
+                    'px-2.5 py-1 rounded-lg text-xs font-bold border transition-all cursor-pointer',
+                    trainerFilter === 'all'
+                      ? 'bg-yellow-400 text-slate-950 border-yellow-300 font-black'
+                      : 'bg-cobble-950/70 text-cobble-300 border-cobble-700 hover:text-white'
+                  )}
+                >
+                  Todos ({history.length})
+                </button>
+                {trainerCounts.map(([name, count]) => (
+                  <button
+                    key={name}
+                    type="button"
+                    onClick={() => setTrainerFilter((prev) => (prev === name ? 'all' : name))}
+                    className={cn(
+                      'px-2.5 py-1 rounded-lg text-xs font-bold border transition-all cursor-pointer inline-flex items-center gap-1',
+                      trainerFilter === name
+                        ? 'bg-yellow-400 text-slate-950 border-yellow-300 font-black'
+                        : 'bg-cobble-950/70 text-cobble-300 border-cobble-700 hover:text-white'
+                    )}
+                  >
+                    <span>👑 {name}</span>
+                    <span className="opacity-70">({count})</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {filteredHistory.length === 0 ? (
+            <div className="text-center py-14 bg-cobble-800/70 rounded-xl border border-cobble-700 text-cobble-300">
+              <p className="font-bold">Nenhum sorteio encontrado para esse filtro.</p>
+            </div>
+          ) : filteredHistory.map((rawSession: any) => {
             const isOldFormat = !rawSession.pokemons && rawSession.pokemon;
             const pokemons = isOldFormat ? [rawSession.pokemon] : (rawSession.pokemons || []);
             const quantityReq = isOldFormat ? rawSession.quantity : rawSession.quantityRequested;
@@ -188,6 +281,16 @@ export default function History() {
                       Sem filtros
                     </span>
                   )}
+
+                  <button
+                    type="button"
+                    onClick={() => removeSession(rawSession.id)}
+                    className="p-1.5 rounded-lg bg-cobble-900 hover:bg-red-500/20 text-cobble-400 hover:text-red-400 border border-cobble-700 hover:border-red-500/40 transition-colors cursor-pointer"
+                    title="Remover este registro"
+                    aria-label="Remover registro"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               </div>
 

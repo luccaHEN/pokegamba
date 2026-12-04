@@ -678,6 +678,7 @@ try {
   foreach ($z in $zips) {
     foreach ($e in $z.Entries) {
       if ($e.FullName -match '^assets/([^/]+)/textures/(item|block)/(.+)\\.png$') {
+        if ($matches[3] -match '(^|/)(models|wearable)/') { continue }
         $ns = $matches[1]
         $kind = $matches[2]
         $leaf = [System.IO.Path]::GetFileNameWithoutExtension($e.FullName)

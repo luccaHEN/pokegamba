@@ -36,7 +36,7 @@ const RAW_ROSTER = [
       "sludge-bomb",
       "energy-ball",
       "giga-drain",
-      "earth-power"
+      "sleep-powder"
     ]
   },
   {
@@ -802,7 +802,7 @@ const RAW_ROSTER = [
       "shadow-ball",
       "sludge-wave",
       "focus-blast",
-      "thunderbolt"
+      "will-o-wisp"
     ]
   },
   {
@@ -1225,7 +1225,7 @@ const RAW_ROSTER = [
     ],
     "moves": [
       "waterfall",
-      "bounce",
+      "dragon-dance",
       "crunch",
       "earthquake"
     ]
@@ -1429,8 +1429,8 @@ const RAW_ROSTER = [
     "moves": [
       "outrage",
       "extreme-speed",
-      "earthquake",
-      "fire-punch"
+      "dragon-dance",
+      "earthquake"
     ]
   },
   {
@@ -3466,7 +3466,7 @@ const RAW_ROSTER = [
       "earthquake",
       "dragon-claw",
       "stone-edge",
-      "outrage"
+      "swords-dance"
     ]
   },
   {
@@ -3489,7 +3489,7 @@ const RAW_ROSTER = [
       "close-combat",
       "meteor-mash",
       "extreme-speed",
-      "aura-sphere"
+      "swords-dance"
     ]
   },
   {

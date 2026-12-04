@@ -7,7 +7,16 @@ import { Button } from '../components/ui/Button';
 import { Users } from 'lucide-react';
 import { cn } from '../utils/cn';
 import { PeerBattleService, PUBLIC_ARENA_SLOTS } from '../services/peerService';
-import { calculateDamage, getRandomTeam, getTypeEffectiveness } from '../utils/battleEngine';
+import {
+  calculateDamage,
+  getRandomTeam,
+  getTypeEffectiveness,
+  getEffectiveStat,
+  applyStatusCondition,
+  applyStatChanges,
+  processEndOfTurnStatus,
+  createEmptyStatStages,
+} from '../utils/battleEngine';
 import type { 
   BattlePokemon, 
   BattlePhase, 
@@ -543,6 +552,18 @@ export default function Arena() {
 
       if (validMoves.length > 0 && currentPlayerPoke) {
         const scored = validMoves.map(({ m, idx }) => {
+          if (m.damageClass === 'status') {
+            let statusScore = 0;
+            if (m.effect?.status && !currentPlayerPoke.status) {
+              const immune = m.id === 'thunder-wave' && getTypeEffectiveness(m.type, currentPlayerPoke.types) === 0;
+              if (!immune) statusScore = 72;
+            } else if (m.effect?.statChanges && m.effect.statTarget === 'self') {
+              const hpRatio = currentBotPoke.currentHp / currentBotPoke.maxHp;
+              const alreadyBoosted = Object.values(currentBotPoke.statStages || {}).some((v) => v >= 2);
+              if (hpRatio > 0.55 && !alreadyBoosted) statusScore = 78;
+            }
+            return { idx, score: statusScore * (0.85 + Math.random() * 0.3) };
+          }
           const eff = getTypeEffectiveness(m.type, currentPlayerPoke.types);
           const stab = currentBotPoke.types.includes(m.type) ? 1.5 : 1;
           const acc = (m.accuracy ?? 100) / 100;
@@ -605,8 +626,12 @@ export default function Arena() {
     setTurnCount((prev) => prev + 1);
     turnCountRef.current += 1;
 
-    // 1. Handle switches first
+    // 1. Handle switches first (reset stat stages and toxic counter on switch out)
     if (pAction.type === 'SWITCH') {
+      newHostTeam[hostActive].statStages = createEmptyStatStages();
+      if (newHostTeam[hostActive].status === 'toxic') {
+        newHostTeam[hostActive].toxicCounter = 1;
+      }
       hostActive = pAction.pokemonIndex;
       initialLogs.push({
         id: Math.random().toString(),
@@ -616,6 +641,10 @@ export default function Arena() {
     }
 
     if (oAction.type === 'SWITCH') {
+      newGuestTeam[guestActive].statStages = createEmptyStatStages();
+      if (newGuestTeam[guestActive].status === 'toxic') {
+        newGuestTeam[guestActive].toxicCounter = 1;
+      }
       guestActive = oAction.pokemonIndex;
       initialLogs.push({
         id: Math.random().toString(),
@@ -623,6 +652,23 @@ export default function Arena() {
         variant: 'switch'
       });
     }
+
+    const STAT_PT_NAMES: Record<string, string> = {
+      attack: 'Ataque',
+      defense: 'Defesa',
+      spAttack: 'Ataque Esp.',
+      spDefense: 'Defesa Esp.',
+      speed: 'Velocidade'
+    };
+
+    const STATUS_PT_APPLIED: Record<string, string> = {
+      burn: '🔥 queimado',
+      paralysis: '⚡ paralisado',
+      poison: '☠️ envenenado',
+      toxic: '☠️ gravemente envenenado',
+      sleep: '💤 colocado para dormir',
+      freeze: '❄️ congelado'
+    };
 
     // Helper to perform an attack and deduct PP
     const performAttack = (
@@ -639,6 +685,52 @@ export default function Arena() {
       const attacker = atkTeam[atkIdx];
       const defender = defTeam[defIdx];
       if (attacker.currentHp <= 0 || defender.currentHp <= 0) return;
+
+      // Pre-turn status checks (Sleep / Freeze / Paralysis)
+      if (attacker.status === 'sleep') {
+        const turnsLeft = (attacker.sleepTurns ?? 1) - 1;
+        if (turnsLeft > 0) {
+          attacker.sleepTurns = turnsLeft;
+          remainingLogs.push({
+            id: Math.random().toString(),
+            text: `💤 ${attacker.name} (${atkTrainer}) está dormindo profundamente!`,
+            variant: 'normal'
+          });
+          return;
+        }
+        attacker.status = null;
+        attacker.sleepTurns = 0;
+        remainingLogs.push({
+          id: Math.random().toString(),
+          text: `☀️ ${attacker.name} (${atkTrainer}) acordou!`,
+          variant: 'normal'
+        });
+      } else if (attacker.status === 'freeze') {
+        if (Math.random() < 0.2) {
+          attacker.status = null;
+          remainingLogs.push({
+            id: Math.random().toString(),
+            text: `🔥 ${attacker.name} (${atkTrainer}) descongelou!`,
+            variant: 'normal'
+          });
+        } else {
+          remainingLogs.push({
+            id: Math.random().toString(),
+            text: `❄️ ${attacker.name} (${atkTrainer}) está congelado e não pode atacar!`,
+            variant: 'normal'
+          });
+          return;
+        }
+      } else if (attacker.status === 'paralysis') {
+        if (Math.random() < 0.25) {
+          remainingLogs.push({
+            id: Math.random().toString(),
+            text: `⚡ ${attacker.name} (${atkTrainer}) está paralisado e não conseguiu se mover!`,
+            variant: 'normal'
+          });
+          return;
+        }
+      }
 
       const move = isStruggle
         ? {
@@ -660,10 +752,6 @@ export default function Arena() {
         move.pp = Math.max(0, (move.pp ?? move.maxPp) - 1);
       }
 
-      const { damage, effectiveness, isCrit, missed } = calculateDamage(attacker, defender, move, {
-        typeless: isStruggle
-      });
-
       const startLogs: TurnLog[] = [
         {
           id: Math.random().toString(),
@@ -673,6 +761,92 @@ export default function Arena() {
       ];
 
       const impactLogs: TurnLog[] = [];
+
+      // Status moves (non-damaging)
+      if (move.damageClass === 'status') {
+        const acc = move.accuracy ?? 100;
+        const missedStatus = acc < 100 && Math.random() * 100 >= acc;
+        const isGroundImmune =
+          move.id === 'thunder-wave' && getTypeEffectiveness(move.type, defender.types) === 0;
+
+        if (missedStatus) {
+          impactLogs.push({
+            id: Math.random().toString(),
+            text: `💨 ${attacker.name} errou o golpe!`,
+            variant: 'normal'
+          });
+        } else if (isGroundImmune) {
+          impactLogs.push({
+            id: Math.random().toString(),
+            text: `🚫 Não teve efeito em ${defender.name}! (Imunidade)`,
+            variant: 'damage'
+          });
+        } else {
+          if (move.effect?.status) {
+            const applied = applyStatusCondition(defender, move.effect.status);
+            if (applied) {
+              impactLogs.push({
+                id: Math.random().toString(),
+                text: `${defender.name} foi ${STATUS_PT_APPLIED[move.effect.status]}!`,
+                variant: 'effective'
+              });
+            } else {
+              impactLogs.push({
+                id: Math.random().toString(),
+                text: `🛡️ Não teve efeito em ${defender.name}!`,
+                variant: 'normal'
+              });
+            }
+          }
+
+          if (move.effect?.statChanges) {
+            const targetPoke = move.effect.statTarget === 'opponent' ? defender : attacker;
+            const changes = applyStatChanges(targetPoke, move.effect.statChanges);
+            for (const c of changes) {
+              if (c.capped) {
+                impactLogs.push({
+                  id: Math.random().toString(),
+                  text: `${targetPoke.name} não pode alterar mais ${STAT_PT_NAMES[c.stat]}!`,
+                  variant: 'normal'
+                });
+              } else {
+                const verb = c.delta > 0 ? 'subiu' : 'caiu';
+                const amount = Math.abs(c.delta) >= 2 ? 'muito' : '';
+                impactLogs.push({
+                  id: Math.random().toString(),
+                  text: `✨ ${STAT_PT_NAMES[c.stat]} de ${targetPoke.name} ${verb}${amount ? ` ${amount}` : ''}! (${c.delta > 0 ? `+${c.delta}` : c.delta})`,
+                  variant: c.delta > 0 ? 'effective' : 'damage'
+                });
+              }
+            }
+          }
+        }
+
+        attackEvents.push({
+          id: Math.random().toString(),
+          attackerRole,
+          defenderRole,
+          attackerName: attacker.name,
+          defenderName: defender.name,
+          moveName: move.name,
+          moveType: move.type,
+          damageClass: move.damageClass,
+          damage: 0,
+          effectiveness: 1,
+          isCrit: false,
+          missed: missedStatus,
+          defenderIndex: defIdx,
+          defenderRemainingHp: defender.currentHp,
+          startLogs,
+          impactLogs
+        });
+        return;
+      }
+
+      const { damage, effectiveness, isCrit, missed } = calculateDamage(attacker, defender, move, {
+        typeless: isStruggle
+      });
+
       if (missed) {
         impactLogs.push({
           id: Math.random().toString(),
@@ -700,12 +874,80 @@ export default function Arena() {
           variant: 'damage'
         });
 
+        // Secondary effects (Drain, Recoil, Status chance, Stat changes)
+        if (effectiveness > 0 && damage > 0 && move.effect) {
+          if (move.effect.drainPercent) {
+            const heal = Math.max(1, Math.floor((damage * move.effect.drainPercent) / 100));
+            attacker.currentHp = Math.min(attacker.maxHp, attacker.currentHp + heal);
+            impactLogs.push({
+              id: Math.random().toString(),
+              text: `💚 ${attacker.name} recuperou ${heal} HP!`,
+              variant: 'effective'
+            });
+          }
+
+          if (move.effect.recoilPercent) {
+            const recoil = Math.max(1, Math.floor((damage * move.effect.recoilPercent) / 100));
+            attacker.currentHp = Math.max(0, attacker.currentHp - recoil);
+            impactLogs.push({
+              id: Math.random().toString(),
+              text: `💢 ${attacker.name} sofreu ${recoil} de dano de recuo!`,
+              variant: 'damage'
+            });
+          }
+
+          if (
+            defender.currentHp > 0 &&
+            move.effect.status &&
+            Math.random() * 100 < (move.effect.statusChance ?? 100)
+          ) {
+            const applied = applyStatusCondition(defender, move.effect.status);
+            if (applied) {
+              impactLogs.push({
+                id: Math.random().toString(),
+                text: `${defender.name} foi ${STATUS_PT_APPLIED[move.effect.status]}!`,
+                variant: 'effective'
+              });
+            }
+          }
+
+          if (
+            move.effect.statChanges &&
+            Math.random() * 100 < (move.effect.statChance ?? 100)
+          ) {
+            const targetPoke = move.effect.statTarget === 'opponent' ? defender : attacker;
+            if (targetPoke.currentHp > 0) {
+              const changes = applyStatChanges(targetPoke, move.effect.statChanges);
+              for (const c of changes) {
+                if (!c.capped) {
+                  const verb = c.delta > 0 ? 'subiu' : 'caiu';
+                  impactLogs.push({
+                    id: Math.random().toString(),
+                    text: `✨ ${STAT_PT_NAMES[c.stat]} de ${targetPoke.name} ${verb}! (${c.delta > 0 ? `+${c.delta}` : c.delta})`,
+                    variant: c.delta > 0 ? 'effective' : 'damage'
+                  });
+                }
+              }
+            }
+          }
+        }
+
         if (defender.currentHp <= 0) {
           defender.fainted = true;
           defender.currentHp = 0;
           impactLogs.push({
             id: Math.random().toString(),
             text: `💀 ${defender.name} foi nocauteado!`,
+            variant: 'faint'
+          });
+        }
+
+        if (attacker.currentHp <= 0 && !attacker.fainted) {
+          attacker.fainted = true;
+          attacker.currentHp = 0;
+          impactLogs.push({
+            id: Math.random().toString(),
+            text: `💀 ${attacker.name} foi nocauteado pelo recuo!`,
             variant: 'faint'
           });
         }
@@ -757,8 +999,8 @@ export default function Arena() {
     const pPriority = pAction.type === 'SWITCH' ? 6 : (pMove?.priority || 0);
     const oPriority = oAction.type === 'SWITCH' ? 6 : (oMove?.priority || 0);
 
-    const hostSpeed = newHostTeam[hostActive].stats.speed;
-    const guestSpeed = newGuestTeam[guestActive].stats.speed;
+    const hostSpeed = getEffectiveStat(newHostTeam[hostActive], 'speed');
+    const guestSpeed = getEffectiveStat(newGuestTeam[guestActive], 'speed');
 
     let hostFirst = true;
     if (pPriority !== oPriority) {
@@ -837,6 +1079,25 @@ export default function Arena() {
           text: `${newHostTeam[hostActive].name} foi nocauteado antes de conseguir atacar!`,
           variant: 'faint'
         });
+      }
+    }
+
+    // End-of-turn status damage (Burn / Poison / Toxic)
+    for (const activePoke of [newHostTeam[hostActive], newGuestTeam[guestActive]]) {
+      const eot = processEndOfTurnStatus(activePoke);
+      if (eot.damage > 0 && eot.label) {
+        remainingLogs.push({
+          id: Math.random().toString(),
+          text: `🔥 ${activePoke.name} sofreu ${eot.damage} de dano por ${eot.label}! (${activePoke.currentHp}/${activePoke.maxHp} HP)`,
+          variant: 'damage'
+        });
+        if (eot.fainted) {
+          remainingLogs.push({
+            id: Math.random().toString(),
+            text: `💀 ${activePoke.name} foi nocauteado por ${eot.label}!`,
+            variant: 'faint'
+          });
+        }
       }
     }
 

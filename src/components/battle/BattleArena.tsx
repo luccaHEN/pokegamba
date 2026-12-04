@@ -1,6 +1,14 @@
 import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import type { BattlePokemon, TurnAction, TurnLog, AttackAnimationEvent, ChatMessage } from '../../types/battle';
+import type {
+  BattlePokemon,
+  TurnAction,
+  TurnLog,
+  AttackAnimationEvent,
+  ChatMessage,
+  StatusCondition,
+  StatStages,
+} from '../../types/battle';
 import { PokemonTypeBadge } from '../pokemon/PokemonTypeBadge';
 import { Button } from '../ui/Button';
 import {
@@ -21,6 +29,108 @@ import {
 import { cn } from '../../utils/cn';
 import { getTypeEffectiveness } from '../../utils/battleEngine';
 import { AttackVFX } from './AttackVFX';
+
+const STATUS_BADGES: Record<StatusCondition, { label: string; title: string; className: string }> = {
+  burn: { label: 'BRN', title: 'Queimado (-50% Ataque Físico, dano por turno)', className: 'bg-orange-500/20 text-orange-300 border-orange-500/50' },
+  paralysis: { label: 'PAR', title: 'Paralisado (-50% Velocidade, 25% de falhar)', className: 'bg-yellow-500/20 text-yellow-300 border-yellow-500/50' },
+  poison: { label: 'PSN', title: 'Envenenado (dano por turno)', className: 'bg-purple-500/20 text-purple-300 border-purple-500/50' },
+  toxic: { label: 'TOX', title: 'Envenenado Grave (dano crescente)', className: 'bg-fuchsia-500/20 text-fuchsia-300 border-fuchsia-500/50' },
+  sleep: { label: 'SLP', title: 'Dormindo (não pode atacar)', className: 'bg-slate-500/25 text-slate-200 border-slate-400/50' },
+  freeze: { label: 'FRZ', title: 'Congelado (não pode atacar)', className: 'bg-cyan-500/20 text-cyan-200 border-cyan-400/50' },
+};
+
+const STAT_SHORT: Record<keyof StatStages, string> = {
+  attack: 'ATK',
+  defense: 'DEF',
+  spAttack: 'SPA',
+  spDefense: 'SPD',
+  speed: 'SPE',
+};
+
+function BattleSpriteImg({
+  pokemon,
+  side,
+  className,
+}: {
+  pokemon?: BattlePokemon;
+  side: 'front' | 'back';
+  className?: string;
+}) {
+  const candidates = pokemon
+    ? (
+        side === 'front'
+          ? [pokemon.sprites.showdownFront, pokemon.sprites.front, pokemon.sprites.artwork]
+          : [
+              pokemon.sprites.showdownBack,
+              pokemon.sprites.back,
+              pokemon.sprites.showdownFront,
+              pokemon.sprites.front,
+              pokemon.sprites.artwork,
+            ]
+      ).filter((u): u is string => Boolean(u))
+    : [];
+
+  const [fallbackIdx, setFallbackIdx] = useState(0);
+
+  useEffect(() => {
+    setFallbackIdx(0);
+  }, [pokemon?.id, side]);
+
+  const src = candidates[fallbackIdx];
+  if (!pokemon || !src) return null;
+
+  return (
+    <img
+      src={src}
+      alt={pokemon.name}
+      onError={() => {
+        if (fallbackIdx + 1 < candidates.length) {
+          setFallbackIdx((i) => i + 1);
+        }
+      }}
+      className={className}
+    />
+  );
+}
+
+function PokemonStatusPills({ pokemon }: { pokemon?: BattlePokemon }) {
+  if (!pokemon) return null;
+  const statusInfo = pokemon.status ? STATUS_BADGES[pokemon.status] : null;
+  const stageEntries = (Object.entries(pokemon.statStages || {}) as [keyof StatStages, number][]).filter(
+    ([, val]) => val !== 0
+  );
+
+  if (!statusInfo && stageEntries.length === 0) return null;
+
+  return (
+    <div className="flex flex-wrap gap-1 mt-1.5">
+      {statusInfo && (
+        <span
+          title={statusInfo.title}
+          className={cn(
+            'text-[9px] font-black uppercase px-1.5 py-0.5 rounded border leading-none',
+            statusInfo.className
+          )}
+        >
+          {statusInfo.label}
+        </span>
+      )}
+      {stageEntries.map(([stat, val]) => (
+        <span
+          key={stat}
+          className={cn(
+            'text-[9px] font-mono font-black px-1.5 py-0.5 rounded border leading-none',
+            val > 0
+              ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+              : 'bg-red-500/20 text-red-300 border-red-500/40'
+          )}
+        >
+          {val > 0 ? `+${val}` : val} {STAT_SHORT[stat]}
+        </span>
+      ))}
+    </div>
+  );
+}
 
 interface BattleArenaProps {
   isHost: boolean;
@@ -417,6 +527,7 @@ export function BattleArena({
                   </span>
                 </div>
               </div>
+              <PokemonStatusPills pokemon={activeOpponentPoke} />
             </div>
 
             {/* --- OPPONENT STAGE (Top-Right): Centered at 74% X, 27% Y --- */}
@@ -439,37 +550,43 @@ export function BattleArena({
 
               {/* Animated Sprite */}
               <motion.div
+                key={`opp-${opponentActiveIndex}-${activeOpponentPoke?.id ?? 'none'}`}
+                initial={{ opacity: 0, scale: 0.85, y: -12 }}
                 animate={
                   isOpponentFainted
                     ? { y: 35, opacity: 0, rotate: 8, scale: 0.85 }
                     : isOpponentAttacker && attackStage === 'lunge'
-                    ? { x: [0, -35, 0], y: [0, 15, 0], scale: [1, 1.15, 1] }
-                    : isPlayerAttacker && attackStage === 'impact'
-                    ? { x: [-10, 10, -6, 6, -3, 3, 0] }
+                    ? { x: -24, y: 10, scale: 1.08, opacity: 1, rotate: 0 }
                     : { x: 0, y: 0, scale: 1, opacity: 1, rotate: 0 }
                 }
                 transition={{
                   duration: isOpponentFainted
                     ? 1.2
-                    : (isOpponentAttacker && attackStage === 'lunge') || (isPlayerAttacker && attackStage === 'impact')
-                    ? 0.45
+                    : isOpponentAttacker && attackStage === 'lunge'
+                    ? 0.25
                     : 0.3,
                   ease: isOpponentFainted ? 'easeOut' : 'easeInOut',
                 }}
-                className={cn(
-                  'relative z-20 w-32 h-32 sm:w-40 sm:h-40 md:w-44 md:h-44 flex items-end justify-center',
-                  !isOpponentFainted && attackStage === 'idle' && 'pokemon-idle-bob'
-                )}
+                className="relative z-20 w-32 h-32 sm:w-40 sm:h-40 md:w-44 md:h-44 flex items-end justify-center"
               >
-                <img
-                  src={
-                    activeOpponentPoke?.sprites.showdownFront ||
-                    activeOpponentPoke?.sprites.front ||
-                    activeOpponentPoke?.sprites.artwork
-                  }
-                  alt={activeOpponentPoke?.name}
-                  className="max-h-full max-w-full object-contain relative select-none pointer-events-none origin-bottom"
-                />
+                <div
+                  className={cn(
+                    'w-full h-full flex items-end justify-center',
+                    !isOpponentFainted &&
+                      isPlayerAttacker &&
+                      attackStage === 'impact' &&
+                      !currentAttackEvent?.missed &&
+                      currentAttackEvent?.damageClass !== 'status'
+                      ? 'pokemon-hit-shake'
+                      : !isOpponentFainted && attackStage === 'idle' && 'pokemon-idle-bob'
+                  )}
+                >
+                  <BattleSpriteImg
+                    pokemon={activeOpponentPoke}
+                    side="front"
+                    className="max-h-full max-w-full object-contain relative select-none pointer-events-none origin-bottom"
+                  />
+                </div>
               </motion.div>
             </div>
 
@@ -493,38 +610,43 @@ export function BattleArena({
 
               {/* Animated Sprite (Backsprite, larger perspective) */}
               <motion.div
+                key={`plr-${playerActiveIndex}-${activePlayerPoke?.id ?? 'none'}`}
+                initial={{ opacity: 0, scale: 0.85, y: 12 }}
                 animate={
                   isPlayerFainted
                     ? { y: 40, opacity: 0, rotate: -8, scale: 0.85 }
                     : isPlayerAttacker && attackStage === 'lunge'
-                    ? { x: [0, 35, 0], y: [0, -15, 0], scale: [1, 1.15, 1] }
-                    : isOpponentAttacker && attackStage === 'impact'
-                    ? { x: [-10, 10, -6, 6, -3, 3, 0] }
+                    ? { x: 24, y: -10, scale: 1.08, opacity: 1, rotate: 0 }
                     : { x: 0, y: 0, scale: 1, opacity: 1, rotate: 0 }
                 }
                 transition={{
                   duration: isPlayerFainted
                     ? 1.2
-                    : (isPlayerAttacker && attackStage === 'lunge') || (isOpponentAttacker && attackStage === 'impact')
-                    ? 0.45
+                    : isPlayerAttacker && attackStage === 'lunge'
+                    ? 0.25
                     : 0.3,
                   ease: isPlayerFainted ? 'easeOut' : 'easeInOut',
                 }}
-                className={cn(
-                  'relative z-20 w-40 h-40 sm:w-52 sm:h-52 md:w-60 md:h-60 flex items-end justify-center',
-                  !isPlayerFainted && attackStage === 'idle' && 'pokemon-idle-bob'
-                )}
+                className="relative z-20 w-40 h-40 sm:w-52 sm:h-52 md:w-60 md:h-60 flex items-end justify-center"
               >
-                <img
-                  src={
-                    activePlayerPoke?.sprites.showdownBack ||
-                    activePlayerPoke?.sprites.back ||
-                    activePlayerPoke?.sprites.showdownFront ||
-                    activePlayerPoke?.sprites.front
-                  }
-                  alt={activePlayerPoke?.name}
-                  className="max-h-full max-w-full object-contain relative scale-110 sm:scale-125 md:scale-135 origin-bottom select-none pointer-events-none"
-                />
+                <div
+                  className={cn(
+                    'w-full h-full flex items-end justify-center',
+                    !isPlayerFainted &&
+                      isOpponentAttacker &&
+                      attackStage === 'impact' &&
+                      !currentAttackEvent?.missed &&
+                      currentAttackEvent?.damageClass !== 'status'
+                      ? 'pokemon-hit-shake'
+                      : !isPlayerFainted && attackStage === 'idle' && 'pokemon-idle-bob'
+                  )}
+                >
+                  <BattleSpriteImg
+                    pokemon={activePlayerPoke}
+                    side="back"
+                    className="max-h-full max-w-full object-contain relative scale-110 sm:scale-125 md:scale-135 origin-bottom select-none pointer-events-none"
+                  />
+                </div>
               </motion.div>
             </div>
 
@@ -589,6 +711,7 @@ export function BattleArena({
                   </span>
                 </div>
               </div>
+              <PokemonStatusPills pokemon={activePlayerPoke} />
             </div>
           </div>
 
@@ -700,7 +823,11 @@ export function BattleArena({
 
                           <div className="flex items-center justify-between text-[9px] sm:text-[10px] text-cobble-300 font-mono w-full">
                             <span className="flex items-center gap-1">
-                              <span>Pod: {move.power || '-'}</span>
+                              <span>
+                                {move.damageClass === 'status'
+                                  ? move.description || 'Status'
+                                  : `Pod: ${move.power || '-'}`}
+                              </span>
                               {eff !== 1 && (
                                 <span
                                   className={cn(

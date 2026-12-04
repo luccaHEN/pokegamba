@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { NavLink } from 'react-router-dom';
-import { Menu, X, Dices, Book, History, Star, Type, Package, Compass, Swords } from 'lucide-react';
+import { Menu, X, Dices, Book, History, Star, Type, Package, Compass, Swords, Scale } from 'lucide-react';
 import { cn } from '../../utils/cn';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
 
@@ -12,6 +12,7 @@ const navLeft = [
 ];
 
 const navRight = [
+  { name: 'Comparador', href: '/comparar', icon: Scale },
   { name: 'Guia', href: '/guia', icon: Compass },
   { name: 'Favoritos', href: '/favoritos', icon: Star },
   { name: 'Histórico', href: '/historico', icon: History },

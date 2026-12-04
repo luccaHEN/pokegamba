@@ -3,6 +3,26 @@ export type PokemonType =
   | 'fighting' | 'poison' | 'ground' | 'flying' | 'psychic' | 'bug'
   | 'rock' | 'ghost' | 'dragon' | 'steel' | 'dark' | 'fairy';
 
+export type StatusCondition = 'burn' | 'paralysis' | 'poison' | 'toxic' | 'sleep' | 'freeze';
+
+export interface StatStages {
+  attack: number;
+  defense: number;
+  spAttack: number;
+  spDefense: number;
+  speed: number;
+}
+
+export interface MoveEffect {
+  status?: StatusCondition;
+  statusChance?: number;
+  statChanges?: Partial<StatStages>;
+  statTarget?: 'self' | 'opponent';
+  statChance?: number;
+  recoilPercent?: number;
+  drainPercent?: number;
+}
+
 export interface BattleMove {
   id: string;
   name: string;
@@ -15,6 +35,7 @@ export interface BattleMove {
   maxPp: number;
   priority?: number;
   description?: string;
+  effect?: MoveEffect;
 }
 
 export interface BattlePokemon {
@@ -41,6 +62,10 @@ export interface BattlePokemon {
   };
   moves: BattleMove[];
   fainted: boolean;
+  status?: StatusCondition | null;
+  sleepTurns?: number;
+  toxicCounter?: number;
+  statStages?: StatStages;
 }
 
 export interface PlayerData {

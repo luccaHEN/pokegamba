@@ -41,7 +41,14 @@ export default function LootTable() {
   const [loading, setLoading] = useState(true);
 
   // Filters & Search
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(() => searchParams.get('q') || '');
+  useEffect(() => {
+    const q = searchParams.get('q');
+    if (q !== null) {
+      setSearch(q);
+      setCurrentPage(1);
+    }
+  }, [searchParams]);
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'held' | 'stone' | 'berry' | 'vanilla'>('all');
   const [pastureFilter, setPastureFilter] = useState<'all' | 'pasture' | 'combat'>('all');
   const [currentPage, setCurrentPage] = useState(1);
