@@ -4,21 +4,35 @@ import {
   Search,
   X,
   Plus,
-  Crown,
   Sparkles,
   MapPin,
   Package,
   Scale,
   ArrowRight,
   Trash2,
+  Calculator,
+  BarChart3,
+  ChevronDown,
+  ChevronUp,
+  BookOpen,
 } from 'lucide-react';
 import { pokeApi } from '../services/pokeapi';
 import { cobblemonService } from '../services/cobblemon';
 import type { CobblemonSpawnData, CobblemonPokemonDrops } from '../services/cobblemon';
 import type { Pokemon, PokemonListItem } from '../types/pokemon';
 import { PokemonTypeBadge } from '../components/pokemon/PokemonTypeBadge';
+import { CompareStatsPanel } from '../components/pokemon/CompareStatsPanel';
 import { ItemIcon } from '../components/ui/ItemIcon';
 import { formatItemName } from '../utils/itemFormatter';
+import {
+  MAX_IV,
+  STAT_KEYS,
+  calculateAllStats,
+  createDefaultBuild,
+  createUniformStats,
+  getStatTotal,
+  type PokemonBuildConfig,
+} from '../utils/statCalculator';
 import { cn } from '../utils/cn';
 
 interface ComparedSlot {
@@ -27,24 +41,6 @@ interface ComparedSlot {
   drops: CobblemonPokemonDrops | null;
   abilities: Record<string, string>;
 }
-
-const STAT_LABELS: Record<string, { label: string; short: string }> = {
-  hp: { label: 'HP', short: 'HP' },
-  attack: { label: 'Ataque', short: 'ATK' },
-  defense: { label: 'Defesa', short: 'DEF' },
-  'special-attack': { label: 'Ataque Esp.', short: 'SPA' },
-  'special-defense': { label: 'Defesa Esp.', short: 'SPD' },
-  speed: { label: 'Velocidade', short: 'SPE' },
-};
-
-const STAT_ORDER = [
-  'hp',
-  'attack',
-  'defense',
-  'special-attack',
-  'special-defense',
-  'speed',
-];
 
 const RARITY_STYLES: Record<string, { label: string; className: string }> = {
   common: {
@@ -115,6 +111,13 @@ export default function Compare() {
   const [slotsData, setSlotsData] = useState<Record<number, ComparedSlot>>({});
   const [loadingIds, setLoadingIds] = useState<Record<number, boolean>>({});
   const [showShiny, setShowShiny] = useState(false);
+  const [statMode, setStatMode] = useState<'calculator' | 'base'>('calculator');
+  const [showFormulas, setShowFormulas] = useState(false);
+  const [slotBuilds, setSlotBuilds] = useState<PokemonBuildConfig[]>(() => [
+    createDefaultBuild(50),
+    createDefaultBuild(50),
+    createDefaultBuild(50),
+  ]);
 
   // Picker modal state
   const [pickerSlotIndex, setPickerSlotIndex] = useState<number | null>(null);
@@ -211,27 +214,60 @@ export default function Compare() {
 
   const activeSlots = useMemo(
     () =>
-      selectedIds.map((id) => ({
+      selectedIds.map((id, idx) => ({
         id,
         data: id ? slotsData[id] ?? null : null,
         isLoading: id ? Boolean(loadingIds[id]) : false,
+        build: slotBuilds[idx] ?? createDefaultBuild(50),
       })),
-    [selectedIds, slotsData, loadingIds]
+    [selectedIds, slotsData, loadingIds, slotBuilds]
   );
 
   // Compute max value per stat across currently loaded Pokémon
-  const loadedPokemons = activeSlots
-    .map((s) => s.data?.pokemon)
-    .filter((p): p is Pokemon => Boolean(p));
+  const loadedEntries = activeSlots.filter(
+    (s): s is typeof s & { data: ComparedSlot } => Boolean(s.data?.pokemon)
+  );
 
   const maxStats = useMemo(() => {
     const result: Record<string, number> = {};
-    for (const stat of STAT_ORDER) {
-      result[stat] = Math.max(0, ...loadedPokemons.map((p) => getStatValue(p, stat)));
+    if (statMode === 'calculator') {
+      const calcList = loadedEntries.map((s) =>
+        calculateAllStats(s.data.pokemon, s.build)
+      );
+      for (const stat of STAT_KEYS) {
+        result[stat] = Math.max(0, ...calcList.map((c) => c[stat]));
+      }
+      result.total = Math.max(0, ...calcList.map((c) => getStatTotal(c)));
+      return result;
     }
-    result.total = Math.max(0, ...loadedPokemons.map((p) => getBaseStatTotal(p)));
+
+    for (const stat of STAT_KEYS) {
+      result[stat] = Math.max(
+        0,
+        ...loadedEntries.map((s) => getStatValue(s.data.pokemon, stat))
+      );
+    }
+    result.total = Math.max(
+      0,
+      ...loadedEntries.map((s) => getBaseStatTotal(s.data.pokemon))
+    );
     return result;
-  }, [loadedPokemons]);
+  }, [loadedEntries, statMode]);
+
+  const updateSlotBuild = (
+    slotIdx: number,
+    updater: (prev: PokemonBuildConfig) => PokemonBuildConfig
+  ) => {
+    setSlotBuilds((prev) =>
+      prev.map((b, i) => (i === slotIdx ? updater(b) : b))
+    );
+  };
+
+  const applyAllBuilds = (
+    updater: (prev: PokemonBuildConfig) => PokemonBuildConfig
+  ) => {
+    setSlotBuilds((prev) => prev.map(updater));
+  };
 
   const handleSelectPokemon = (slotIdx: number, pokemonId: number) => {
     setSelectedIds((prev) => {
@@ -272,11 +308,41 @@ export default function Compare() {
             Comparar Pokémon Lado a Lado
           </h1>
           <p className="text-cobble-300 text-sm sm:text-base mt-1">
-            Compare até 3 Pokémon em stats base, tipagem, habilidades, biomas de spawn e drops.
+            Compare até 3 Pokémon em stats calculados (IV, EV, Nature e Nível), tipagem, habilidades, spawns e drops.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* Stat Mode Toggle */}
+          <div className="inline-flex rounded-xl bg-cobble-900 border border-cobble-700 p-1">
+            <button
+              type="button"
+              onClick={() => setStatMode('calculator')}
+              className={cn(
+                'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer',
+                statMode === 'calculator'
+                  ? 'bg-yellow-400 text-yellow-950 shadow'
+                  : 'text-cobble-300 hover:text-white'
+              )}
+            >
+              <Calculator className="w-3.5 h-3.5" />
+              IV / EV / Nature
+            </button>
+            <button
+              type="button"
+              onClick={() => setStatMode('base')}
+              className={cn(
+                'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer',
+                statMode === 'base'
+                  ? 'bg-yellow-400 text-yellow-950 shadow'
+                  : 'text-cobble-300 hover:text-white'
+              )}
+            >
+              <BarChart3 className="w-3.5 h-3.5" />
+              Stats Base
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={() => setShowShiny((s) => !s)}
@@ -305,20 +371,62 @@ export default function Compare() {
       </div>
 
       {/* Quick Presets */}
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs font-bold uppercase tracking-wider text-cobble-400 mr-1">
-          Sugestões rápidas:
-        </span>
-        {PRESETS.map((preset) => (
-          <button
-            key={preset.label}
-            type="button"
-            onClick={() => setSelectedIds(preset.ids)}
-            className="px-3 py-1.5 rounded-lg bg-cobble-900/80 hover:bg-cobble-800 border border-cobble-700 hover:border-yellow-400/40 text-xs font-semibold text-cobble-200 transition-colors cursor-pointer"
-          >
-            {preset.label}
-          </button>
-        ))}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-bold uppercase tracking-wider text-cobble-400 mr-1">
+            Sugestões rápidas:
+          </span>
+          {PRESETS.map((preset) => (
+            <button
+              key={preset.label}
+              type="button"
+              onClick={() => setSelectedIds(preset.ids)}
+              className="px-3 py-1.5 rounded-lg bg-cobble-900/80 hover:bg-cobble-800 border border-cobble-700 hover:border-yellow-400/40 text-xs font-semibold text-cobble-200 transition-colors cursor-pointer"
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+
+        {statMode === 'calculator' && (
+          <div className="flex flex-wrap items-center gap-1.5 bg-cobble-900/70 border border-cobble-800 rounded-xl px-2.5 py-1.5">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-cobble-400 mr-1">
+              Aplicar a todos:
+            </span>
+            <button
+              type="button"
+              onClick={() => applyAllBuilds((b) => ({ ...b, level: 50 }))}
+              className="px-2 py-1 rounded-md bg-cobble-950 hover:bg-cobble-800 border border-cobble-700 text-[11px] font-bold text-cobble-200 transition-colors cursor-pointer"
+            >
+              Lv. 50
+            </button>
+            <button
+              type="button"
+              onClick={() => applyAllBuilds((b) => ({ ...b, level: 100 }))}
+              className="px-2 py-1 rounded-md bg-cobble-950 hover:bg-cobble-800 border border-cobble-700 text-[11px] font-bold text-cobble-200 transition-colors cursor-pointer"
+            >
+              Lv. 100
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                applyAllBuilds((b) => ({ ...b, ivs: createUniformStats(MAX_IV) }))
+              }
+              className="px-2 py-1 rounded-md bg-cobble-950 hover:bg-cobble-800 border border-cobble-700 text-[11px] font-bold text-emerald-300 transition-colors cursor-pointer"
+            >
+              31 IVs
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                applyAllBuilds((b) => ({ ...b, evs: createUniformStats(0) }))
+              }
+              className="px-2 py-1 rounded-md bg-cobble-950 hover:bg-cobble-800 border border-cobble-700 text-[11px] font-bold text-cobble-400 hover:text-white transition-colors cursor-pointer"
+            >
+              Zerar EVs
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Comparison Grid */}
@@ -365,8 +473,6 @@ export default function Compare() {
           }
 
           const { pokemon, spawn, drops, abilities } = slot.data;
-          const bst = getBaseStatTotal(pokemon);
-          const isBestBst = loadedPokemons.length > 1 && bst === maxStats.total;
           const artwork = showShiny
             ? pokemon.sprites.other?.['official-artwork']?.front_shiny ||
               pokemon.sprites.front_shiny ||
@@ -440,59 +546,15 @@ export default function Compare() {
                 </div>
               </div>
 
-              {/* Base Stats */}
-              <div className="bg-cobble-950/70 border border-cobble-800 rounded-xl p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between mb-1">
-                  <span className="text-[11px] font-black uppercase tracking-wider text-cobble-400">
-                    Stats Base
-                  </span>
-                  <span
-                    className={cn(
-                      'inline-flex items-center gap-1 text-xs font-black px-2 py-0.5 rounded-md border',
-                      isBestBst
-                        ? 'bg-yellow-400/15 text-yellow-300 border-yellow-400/40'
-                        : 'bg-cobble-900 text-cobble-200 border-cobble-700'
-                    )}
-                  >
-                    {isBestBst && <Crown className="w-3 h-3 text-yellow-400" />}
-                    Total: {bst}
-                  </span>
-                </div>
-
-                {STAT_ORDER.map((statKey) => {
-                  const val = getStatValue(pokemon, statKey);
-                  const isBest = loadedPokemons.length > 1 && val === maxStats[statKey];
-                  const pct = Math.min(100, Math.round((val / 180) * 100));
-
-                  return (
-                    <div key={statKey} className="space-y-1">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-bold text-cobble-300">
-                          {STAT_LABELS[statKey].label}
-                        </span>
-                        <span
-                          className={cn(
-                            'font-mono font-black inline-flex items-center gap-1',
-                            isBest ? 'text-yellow-400' : 'text-white'
-                          )}
-                        >
-                          {isBest && <Crown className="w-3 h-3" />}
-                          {val}
-                        </span>
-                      </div>
-                      <div className="h-2 rounded-full bg-cobble-900 overflow-hidden">
-                        <div
-                          className={cn(
-                            'h-full rounded-full transition-all duration-500',
-                            isBest ? 'bg-yellow-400' : 'bg-sky-500/80'
-                          )}
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+              {/* Stats (Base or Calculated IV/EV/Nature) */}
+              <CompareStatsPanel
+                pokemon={pokemon}
+                mode={statMode}
+                build={slot.build}
+                onChangeBuild={(updater) => updateSlotBuild(idx, updater)}
+                maxStats={maxStats}
+                comparedCount={loadedEntries.length}
+              />
 
               {/* Abilities */}
               <div className="bg-cobble-950/70 border border-cobble-800 rounded-xl p-3.5 space-y-2.5">
@@ -617,6 +679,81 @@ export default function Compare() {
             </div>
           );
         })}
+      </div>
+
+      {/* Stat Formulas Reference (Collapsible) */}
+      <div className="rounded-2xl border border-cobble-800 bg-cobble-900/60 overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setShowFormulas((prev) => !prev)}
+          className="w-full flex items-center justify-between gap-3 px-5 py-3.5 text-left hover:bg-cobble-900/90 transition-colors cursor-pointer"
+        >
+          <div className="flex items-center gap-2.5">
+            <BookOpen className="w-4 h-4 text-yellow-400 shrink-0" />
+            <div>
+              <span className="text-sm font-black text-white block">
+                Como os stats são calculados? (Fórmulas oficiais)
+              </span>
+              <span className="text-xs text-cobble-400">
+                Clique para {showFormulas ? 'ocultar' : 'ver'} as equações de HP, atributos, IV, EV e Nature
+              </span>
+            </div>
+          </div>
+          {showFormulas ? (
+            <ChevronUp className="w-4 h-4 text-cobble-400 shrink-0" />
+          ) : (
+            <ChevronDown className="w-4 h-4 text-cobble-400 shrink-0" />
+          )}
+        </button>
+
+        {showFormulas && (
+          <div className="px-5 pb-5 pt-2 border-t border-cobble-800/80 space-y-4 text-xs text-cobble-300">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="p-3.5 rounded-xl bg-cobble-950/80 border border-cobble-800 space-y-2">
+                <span className="text-[11px] font-black uppercase tracking-wider text-emerald-400 block">
+                  Fórmula de HP
+                </span>
+                <code className="block font-mono text-xs text-white bg-cobble-900 border border-cobble-800 rounded-lg p-2.5 overflow-x-auto">
+                  HP = ⌊((2 × Base + IV + ⌊EV / 4⌋) × Nível) / 100⌋ + Nível + 10
+                </code>
+                <p className="text-[11px] text-cobble-400 leading-relaxed">
+                  Exceção: <strong className="text-cobble-200">Shedinja (#292)</strong> sempre possui{' '}
+                  <strong className="text-white">1 HP</strong>, independente de Nível, IV ou EV.
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-cobble-950/80 border border-cobble-800 space-y-2">
+                <span className="text-[11px] font-black uppercase tracking-wider text-sky-400 block">
+                  Demais Atributos (ATK, DEF, SPA, SPD, SPE)
+                </span>
+                <code className="block font-mono text-xs text-white bg-cobble-900 border border-cobble-800 rounded-lg p-2.5 overflow-x-auto">
+                  Stat = ⌊(⌊((2 × Base + IV + ⌊EV / 4⌋) × Nível) / 100⌋ + 5) × Nature⌋
+                </code>
+                <p className="text-[11px] text-cobble-400 leading-relaxed">
+                  Onde <strong className="text-cobble-200">Nature</strong> vale{' '}
+                  <span className="text-emerald-400 font-bold">1.1 (+10%)</span>,{' '}
+                  <span className="text-red-400 font-bold">0.9 (-10%)</span> ou{' '}
+                  <span className="text-cobble-200 font-bold">1.0</span> (neutra).
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[11px]">
+              <div className="p-2.5 rounded-lg bg-cobble-950/60 border border-cobble-800/80">
+                <strong className="text-white block mb-0.5">IVs (0 a 31)</strong>
+                Genes individuais de cada Pokémon. Um IV 31 garante o potencial máximo no atributo.
+              </div>
+              <div className="p-2.5 rounded-lg bg-cobble-950/60 border border-cobble-800/80">
+                <strong className="text-white block mb-0.5">EVs (0 a 252 · máx. 510)</strong>
+                Pontos de esforço ganhos em batalha/vitaminas. A cada 4 EVs, +1 ponto no Nível 100.
+              </div>
+              <div className="p-2.5 rounded-lg bg-cobble-950/60 border border-cobble-800/80">
+                <strong className="text-white block mb-0.5">Notação ⌊x⌋</strong>
+                Arredondamento para baixo (floor), aplicado exatamente em cada etapa como nos jogos oficiais.
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Pokémon Picker Modal */}
