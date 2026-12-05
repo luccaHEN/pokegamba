@@ -1,0 +1,377 @@
+import {
+  Download,
+  FolderOpen,
+  Trash2,
+  PackagePlus,
+  CheckCircle2,
+  Circle,
+  ExternalLink,
+  Rocket,
+  Cpu,
+  Info,
+} from 'lucide-react';
+import { useLocalStorage } from '../../hooks/useLocalStorage';
+import { cn } from '../../utils/cn';
+
+interface ComplementaryMod {
+  id: string;
+  name: string;
+  fileHint: string;
+  description: string;
+  category: 'Cobblemon' | 'Utilidade' | 'Exploração' | 'Social';
+  note?: string;
+}
+
+const COMPLEMENTARY_MODS: ComplementaryMod[] = [
+  {
+    id: 'cobbleworkers',
+    name: 'Cobbleworkers',
+    fileHint: 'cobbleworkers-fabric-2.0.7+1.8.3.jar',
+    description: 'Permite que seus Pokémon no Pasture realizem tarefas automáticas (colher, minerar, gerar itens, etc.).',
+    category: 'Cobblemon',
+  },
+  {
+    id: 'cobblemon-smartphone',
+    name: 'Cobblemon Smartphone',
+    fileHint: 'cobblemon_smartphone-fabric-2.5.1.jar',
+    description: 'Adiciona um smartphone para acessar PC, Healer e utilidades do Cobblemon de qualquer lugar.',
+    category: 'Cobblemon',
+  },
+  {
+    id: 'cobblemon-expeditions',
+    name: 'Cobblemon Expeditions',
+    fileHint: 'cobblemon-expeditions-fabric-1.8.3.jar',
+    description: 'Envie Pokémon guardados no PC para expedições temporizadas em troca de recompensas e XP.',
+    category: 'Cobblemon',
+  },
+  {
+    id: 'lootr',
+    name: 'Lootr',
+    fileHint: 'lootr-fabric-1.21.1-1.11.38.127.jar',
+    description: 'Faz com que baús de estruturas gerem loot individual para cada jogador, evitando que alguém saqueie tudo sozinho.',
+    category: 'Utilidade',
+  },
+  {
+    id: 'veinminer',
+    name: 'VeinMiner + VeinMiner Hotkey',
+    fileHint: 'veinminer-fabric-2.14.1+1.21.1.jar + veinminer-client-fabric-2.14.1+1.21.1.jar',
+    description: 'Permite minerar veios inteiros de minério ou troncos de árvore de uma só vez usando uma tecla de atalho.',
+    category: 'Utilidade',
+    note: 'Inclui os 2 arquivos (VeinMiner e VeinMiner Hotkey) para 1.21.1 Fabric.',
+  },
+  {
+    id: 'voicechat',
+    name: 'Simple Voice Chat',
+    fileHint: 'voicechat-fabric-1.21.1-2.6.22.jar',
+    description: 'Chat de voz por proximidade integrado ao jogo para conversar com quem estiver perto.',
+    category: 'Social',
+  },
+  {
+    id: 'natures-compass',
+    name: "Nature's Compass",
+    fileHint: 'NaturesCompass-1.21.1-2.6.0-fabric.jar',
+    description: 'Bússola especial que aponta a direção exata de qualquer bioma que você procurar.',
+    category: 'Exploração',
+  },
+  {
+    id: 'explorers-compass',
+    name: "Explorer's Compass",
+    fileHint: 'ExplorersCompass-1.21.1-2.6.0-fabric.jar',
+    description: 'Bússola especial para localizar estruturas raras pelo mundo (templos, vilas, Trial Chambers, etc.).',
+    category: 'Exploração',
+  },
+];
+
+const STEPS = [
+  { id: 'step-1', label: '1. Baixar e instalar o SKlauncher 4.0+' },
+  { id: 'step-2', label: '2. Instalar o modpack COBBLEVERSE (1.21.1 Fabric)' },
+  { id: 'step-3', label: '3. Abrir a aba Mods da instância no launcher' },
+  { id: 'step-4', label: '4. Remover o mod Interactic pelo launcher' },
+  { id: 'step-5', label: '5. Buscar e instalar os mods complementares' },
+] as const;
+
+const CATEGORY_COLORS: Record<ComplementaryMod['category'], string> = {
+  Cobblemon: 'bg-yellow-500/15 text-yellow-300 border-yellow-500/30',
+  Utilidade: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
+  Exploração: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+  Social: 'bg-violet-500/15 text-violet-300 border-violet-500/30',
+};
+
+export function InstallGuideView() {
+  const [completedSteps, setCompletedSteps] = useLocalStorage<string[]>('pokesumas-install-steps', []);
+
+  const toggleStep = (id: string) => {
+    setCompletedSteps((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const progress = Math.round((completedSteps.length / STEPS.length) * 100);
+
+  return (
+    <div className="space-y-6">
+      {/* Header Banner + Checklist Progress */}
+      <div className="bg-gradient-to-br from-cobble-900 via-cobble-900/95 to-emerald-950/30 border border-cobble-700/80 rounded-2xl p-5 sm:p-6 shadow-xl">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-black uppercase tracking-wider">
+              <Rocket className="w-3.5 h-3.5" />
+              Fabric 1.21.1 • COBBLEVERSE
+            </div>
+            <h2 className="text-xl sm:text-2xl font-black text-white">
+              Tutorial de Instalação Passo a Passo
+            </h2>
+            <p className="text-sm text-cobble-300 max-w-2xl">
+              Siga as etapas abaixo usando o <strong className="text-white">SKlauncher 4.0+</strong> para instalar o modpack Cobbleverse, remover o Interactic e adicionar os mods complementares direto pelo launcher.
+            </p>
+          </div>
+
+          <div className="bg-cobble-950/80 border border-cobble-700/80 rounded-xl p-4 min-w-[230px] shrink-0">
+            <div className="flex items-center justify-between text-xs font-bold mb-2">
+              <span className="text-cobble-300">Seu Progresso</span>
+              <span className="text-emerald-400 font-black">
+                {completedSteps.length}/{STEPS.length} ({progress}%)
+              </span>
+            </div>
+            <div className="w-full h-2.5 bg-cobble-800 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-emerald-500 to-yellow-400 transition-all duration-300"
+                style={{ width: `${progress}%` }}
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Quick Interactive Checklist */}
+        <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+          {STEPS.map((step) => {
+            const done = completedSteps.includes(step.id);
+            return (
+              <button
+                key={step.id}
+                type="button"
+                onClick={() => toggleStep(step.id)}
+                className={cn(
+                  'flex items-center gap-2 px-3 py-2 rounded-xl border text-left text-xs font-bold transition-all',
+                  done
+                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200'
+                    : 'bg-cobble-950/60 border-cobble-700/70 text-cobble-300 hover:border-cobble-500 hover:text-white'
+                )}
+              >
+                {done ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                ) : (
+                  <Circle className="w-4 h-4 text-cobble-500 shrink-0" />
+                )}
+                <span className="line-clamp-2">{step.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Step 1: SKlauncher */}
+      <section className="bg-cobble-900/80 border border-cobble-700/80 rounded-2xl p-5 sm:p-6 space-y-4">
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-yellow-500/15 border border-yellow-500/30 flex items-center justify-center text-yellow-400 font-black shrink-0">
+              <Download className="w-5 h-5" />
+            </div>
+            <div>
+              <span className="text-[11px] font-black uppercase tracking-wider text-yellow-400">Passo 1</span>
+              <h3 className="text-lg font-black text-white">Baixar e instalar o SKlauncher</h3>
+            </div>
+          </div>
+          <a
+            href="https://next.skmedix.pl/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-yellow-400 hover:bg-yellow-300 text-yellow-950 font-black text-xs transition-colors shrink-0"
+          >
+            Site Oficial
+            <ExternalLink className="w-3.5 h-3.5" />
+          </a>
+        </div>
+
+        <ol className="list-decimal list-inside space-y-2 text-sm text-cobble-200 leading-relaxed">
+          <li>
+            Acesse o site oficial do <strong className="text-white">SKlauncher 4.0+</strong> (<code className="px-1.5 py-0.5 rounded bg-cobble-950 text-yellow-300 text-xs">next.skmedix.pl</code>) e clique em <strong className="text-white">Download</strong>.
+          </li>
+          <li>
+            Baixe a versão para <strong className="text-white">Windows (.exe)</strong> (ou <code className="px-1.5 py-0.5 rounded bg-cobble-950 text-cobble-200 text-xs">.jar</code> para Linux/Mac) e execute o launcher.
+          </li>
+          <li>
+            Ao abrir o launcher, escolha o modo <strong className="text-white">Offline</strong> e informe seu nickname.
+          </li>
+        </ol>
+      </section>
+
+      {/* Step 2: COBBLEVERSE Modpack */}
+      <section className="bg-cobble-900/80 border border-cobble-700/80 rounded-2xl p-5 sm:p-6 space-y-4">
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 font-black shrink-0">
+              <Cpu className="w-5 h-5" />
+            </div>
+            <div>
+              <span className="text-[11px] font-black uppercase tracking-wider text-emerald-400">Passo 2</span>
+              <h3 className="text-lg font-black text-white">Instalar o modpack COBBLEVERSE</h3>
+            </div>
+          </div>
+          <a
+            href="https://www.curseforge.com/minecraft/modpacks/cobbleverse-cobblemon"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-cobble-800 hover:bg-cobble-700 border border-cobble-600 text-white font-bold text-xs transition-colors shrink-0"
+          >
+            Página do Modpack
+            <ExternalLink className="w-3.5 h-3.5" />
+          </a>
+        </div>
+
+        <ol className="list-decimal list-inside space-y-2 text-sm text-cobble-200 leading-relaxed">
+          <li>
+            No SKlauncher, abra a <strong className="text-white">Central de Conteúdo</strong> e pesquise por <strong className="text-white">COBBLEVERSE - Pokémon Adventure [Cobblemon]</strong>.
+          </li>
+          <li>
+            Clique em <strong className="text-white">Instalar</strong>.
+          </li>
+          <li>
+            Aguarde o download completo de todos os mods e datapacks base antes de abrir o jogo.
+          </li>
+        </ol>
+
+        <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-sky-500/10 border border-sky-500/30 text-xs text-sky-200">
+          <Info className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
+          <span>
+            <strong>Dica de desempenho:</strong> clique em <strong>Configuração de Instância → Java e Memória</strong> e coloque entre <strong>6 GB e 8 GB</strong> de RAM para evitar travamentos.
+          </span>
+        </div>
+      </section>
+
+      {/* Step 3 & 4: Open Mods tab in SKlauncher 4.0+ & Remove Interactic */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <section className="bg-cobble-900/80 border border-cobble-700/80 rounded-2xl p-5 sm:p-6 space-y-4">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400 font-black shrink-0">
+              <FolderOpen className="w-5 h-5" />
+            </div>
+            <div>
+              <span className="text-[11px] font-black uppercase tracking-wider text-amber-400">Passo 3</span>
+              <h3 className="text-lg font-black text-white">Abrir a aba Mods no SKlauncher 4.0+</h3>
+            </div>
+          </div>
+
+          <ol className="list-decimal list-inside space-y-2 text-sm text-cobble-200 leading-relaxed">
+            <li>
+              No <strong className="text-white">SKlauncher 4.0 ou superior</strong>, clique na instância do <strong className="text-white">COBBLEVERSE</strong> para abrir os detalhes/edição dela.
+            </li>
+            <li>
+              Entre na aba <strong className="text-white">Mods</strong> dentro do próprio launcher — por lá você consegue <strong className="text-white">buscar, instalar e remover</strong> mods sem precisar abrir pastas.
+            </li>
+          </ol>
+        </section>
+
+        <section className="bg-cobble-900/80 border border-red-500/30 rounded-2xl p-5 sm:p-6 space-y-4">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-red-500/15 border border-red-500/30 flex items-center justify-center text-red-400 font-black shrink-0">
+              <Trash2 className="w-5 h-5" />
+            </div>
+            <div>
+              <span className="text-[11px] font-black uppercase tracking-wider text-red-400">Passo 4</span>
+              <h3 className="text-lg font-black text-white">Remover o mod Interactic</h3>
+            </div>
+          </div>
+
+          <p className="text-sm text-cobble-200 leading-relaxed">
+            Na aba <strong className="text-white">Mods</strong> da instância no SKlauncher, pesquise por{' '}
+            <code className="px-1.5 py-0.5 rounded bg-red-950/80 border border-red-500/40 text-red-300 text-xs font-bold">Interactic</code>{' '}
+            e clique para <strong className="text-red-300">remover / excluir</strong> o mod direto pelo launcher (ou apague o arquivo <code className="text-red-300 text-xs">interactic-...jar</code> na pasta <code className="text-yellow-300 text-xs">mods/</code>).
+          </p>
+        </section>
+      </div>
+
+      {/* Step 5: Complementary Mods */}
+      <section className="bg-cobble-900/80 border border-cobble-700/80 rounded-2xl p-5 sm:p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-violet-500/15 border border-violet-500/30 flex items-center justify-center text-violet-400 font-black shrink-0">
+              <PackagePlus className="w-5 h-5" />
+            </div>
+            <div>
+              <span className="text-[11px] font-black uppercase tracking-wider text-violet-400">Passo 5</span>
+              <h3 className="text-lg font-black text-white">Buscar e instalar os Mods Complementares</h3>
+            </div>
+          </div>
+          <span className="text-xs font-bold text-cobble-300 bg-cobble-950 px-3 py-1.5 rounded-xl border border-cobble-700">
+            Busque direto no <strong className="text-yellow-300">SKlauncher 4.0+</strong> (1.21.1 Fabric)
+          </span>
+        </div>
+
+        <p className="text-sm text-cobble-300 leading-relaxed">
+          Você pode baixar <strong className="text-white">todos os 9 arquivos de uma vez</strong> pelo pacote <code className="text-yellow-300">.zip</code> abaixo (extrair e colocar na pasta <code className="text-yellow-300">mods/</code> da instância), ou buscar cada nome listado abaixo direto na aba <strong className="text-white">Mods</strong> do SKlauncher 4.0+:
+        </p>
+
+        {/* Download All ZIP Banner */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl bg-gradient-to-r from-violet-500/15 via-emerald-500/10 to-cobble-950 border border-violet-500/40">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-black text-white">Pacote Completo dos Mods Complementares</span>
+              <span className="text-[11px] font-black px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                11,9 MB • .ZIP
+              </span>
+            </div>
+            <p className="text-xs text-cobble-300">
+              Contém os 9 arquivos <code className="text-cobble-200">.jar</code> prontos para Fabric 1.21.1. Basta extrair dentro da pasta <code className="text-yellow-300">mods/</code> da instância.
+            </p>
+          </div>
+          <a
+            href="/downloads/mods-complementares-pokesumas.zip"
+            download="mods-complementares-pokesumas.zip"
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-black text-xs transition-colors shrink-0 shadow-lg shadow-emerald-500/20"
+          >
+            <Download className="w-4 h-4" />
+            Baixar Mods (.zip)
+          </a>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {COMPLEMENTARY_MODS.map((mod) => (
+            <div
+              key={mod.id}
+              className="flex flex-col justify-between gap-3 p-4 rounded-xl bg-cobble-950/75 border border-cobble-700/80 hover:border-cobble-500 transition-colors"
+            >
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="font-black text-white text-base">{mod.name}</h4>
+                  <span
+                    className={cn(
+                      'text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full border shrink-0',
+                      CATEGORY_COLORS[mod.category]
+                    )}
+                  >
+                    {mod.category}
+                  </span>
+                </div>
+                <p className="text-xs text-cobble-300 leading-relaxed">{mod.description}</p>
+                <div className="text-[11px] text-cobble-400 bg-cobble-900/90 border border-cobble-800 rounded-lg px-2.5 py-1.5 font-mono break-all">
+                  {mod.fileHint}
+                </div>
+                {mod.note && (
+                  <p className="text-[11px] text-amber-300 font-semibold">{mod.note}</p>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-200">
+          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+          <span>
+            Depois de confirmar que os mods complementares foram instalados na instância e que o <code className="px-1 py-0.5 rounded bg-cobble-950 text-red-300">Interactic</code> foi removido, é só clicar em <strong className="text-white">Jogar</strong> no SKlauncher!
+          </span>
+        </div>
+      </section>
+    </div>
+  );
+}

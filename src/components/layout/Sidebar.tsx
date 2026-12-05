@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { Link, NavLink, useLocation, useSearchParams } from 'react-router-dom';
 import {
   Menu, X, Dices, Book, History, Star, Package, Compass, Swords, Scale, Search, Shield,
-  ChevronLeft, ChevronRight, ChevronDown, Globe, Apple, Bone, Disc, Dna, Layers, Briefcase
+  ChevronLeft, ChevronRight, ChevronDown, Globe, Apple, Bone, Disc, Dna, Layers, Briefcase, Download
 } from 'lucide-react';
 import { cn } from '../../utils/cn';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
@@ -37,6 +37,7 @@ const PLAY_NAV_ITEMS: NavItemDef[] = [
 ];
 
 const ENCYCLOPEDIA_NAV_ITEMS: NavItemDef[] = [
+  { name: 'Instalação', href: '/instalacao', icon: Download },
   { name: 'Pokédex', href: '/pokedex', icon: Book },
   { name: 'Comparador', href: '/comparar', icon: Scale },
 ];

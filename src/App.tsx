@@ -9,6 +9,7 @@ const History = lazy(() => import('./pages/History'));
 const Favorites = lazy(() => import('./pages/Favorites'));
 const LootTable = lazy(() => import('./pages/LootTable'));
 const Guide = lazy(() => import('./pages/Guide'));
+const Install = lazy(() => import('./pages/Install'));
 const Arena = lazy(() => import('./pages/Arena'));
 const Compare = lazy(() => import('./pages/Compare'));
 
@@ -55,6 +56,8 @@ function App() {
             <Route path="loot" element={<LootTable />} />
             <Route path="guia" element={<Guide />} />
             <Route path="guide" element={<Guide />} />
+            <Route path="instalacao" element={<Install />} />
+            <Route path="tutorial" element={<Navigate to="/instalacao" replace />} />
             <Route path="arena" element={<Arena />} />
             <Route path="comparar" element={<Compare />} />
             <Route path="favoritos" element={<Favorites />} />
