@@ -1,6 +1,6 @@
+import { useState, useEffect } from 'react';
 import {
   Download,
-  FolderOpen,
   Trash2,
   PackagePlus,
   CheckCircle2,
@@ -9,6 +9,8 @@ import {
   Rocket,
   Cpu,
   Info,
+  ZoomIn,
+  X,
 } from 'lucide-react';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
 import { cn } from '../../utils/cn';
@@ -84,10 +86,9 @@ const COMPLEMENTARY_MODS: ComplementaryMod[] = [
 
 const STEPS = [
   { id: 'step-1', label: '1. Baixar e instalar o SKlauncher 4.0+' },
-  { id: 'step-2', label: '2. Instalar o modpack COBBLEVERSE (1.21.1 Fabric)' },
-  { id: 'step-3', label: '3. Abrir a aba Mods da instância no launcher' },
-  { id: 'step-4', label: '4. Remover o mod Interactic pelo launcher' },
-  { id: 'step-5', label: '5. Buscar e instalar os mods complementares' },
+  { id: 'step-2', label: '2. Instalar o modpack COBBLEVERSE' },
+  { id: 'step-3', label: '3. Abrir a aba Mods e remover o Interactic' },
+  { id: 'step-4', label: '4. Baixar os mods complementares' },
 ] as const;
 
 const CATEGORY_COLORS: Record<ComplementaryMod['category'], string> = {
@@ -99,6 +100,16 @@ const CATEGORY_COLORS: Record<ComplementaryMod['category'], string> = {
 
 export function InstallGuideView() {
   const [completedSteps, setCompletedSteps] = useLocalStorage<string[]>('pokesumas-install-steps', []);
+  const [lightboxImage, setLightboxImage] = useState<{ src: string; alt: string; caption: string } | null>(null);
+
+  useEffect(() => {
+    if (!lightboxImage) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightboxImage(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightboxImage]);
 
   const toggleStep = (id: string) => {
     setCompletedSteps((prev) =>
@@ -143,7 +154,7 @@ export function InstallGuideView() {
         </div>
 
         {/* Quick Interactive Checklist */}
-        <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+        <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
           {STEPS.map((step) => {
             const done = completedSteps.includes(step.id);
             return (
@@ -259,49 +270,59 @@ export function InstallGuideView() {
         </div>
       </section>
 
-      {/* Step 3 & 4: Open Mods tab in SKlauncher 4.0+ & Remove Interactic */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <section className="bg-cobble-900/80 border border-cobble-700/80 rounded-2xl p-5 sm:p-6 space-y-4">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400 font-black shrink-0">
-              <FolderOpen className="w-5 h-5" />
-            </div>
-            <div>
-              <span className="text-[11px] font-black uppercase tracking-wider text-amber-400">Passo 3</span>
-              <h3 className="text-lg font-black text-white">Abrir a aba Mods no SKlauncher 4.0+</h3>
-            </div>
+      {/* Step 3: Open Mods tab & Remove Interactic */}
+      <section className="bg-cobble-900/80 border border-red-500/30 rounded-2xl p-5 sm:p-6 space-y-4">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-red-500/15 border border-red-500/30 flex items-center justify-center text-red-400 font-black shrink-0">
+            <Trash2 className="w-5 h-5" />
           </div>
-
-          <ol className="list-decimal list-inside space-y-2 text-sm text-cobble-200 leading-relaxed">
-            <li>
-              No <strong className="text-white">SKlauncher 4.0 ou superior</strong>, clique na instância do <strong className="text-white">COBBLEVERSE</strong> para abrir os detalhes/edição dela.
-            </li>
-            <li>
-              Entre na aba <strong className="text-white">Mods</strong> dentro do próprio launcher — por lá você consegue <strong className="text-white">buscar, instalar e remover</strong> mods sem precisar abrir pastas.
-            </li>
-          </ol>
-        </section>
-
-        <section className="bg-cobble-900/80 border border-red-500/30 rounded-2xl p-5 sm:p-6 space-y-4">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-red-500/15 border border-red-500/30 flex items-center justify-center text-red-400 font-black shrink-0">
-              <Trash2 className="w-5 h-5" />
-            </div>
-            <div>
-              <span className="text-[11px] font-black uppercase tracking-wider text-red-400">Passo 4</span>
-              <h3 className="text-lg font-black text-white">Remover o mod Interactic</h3>
-            </div>
+          <div>
+            <span className="text-[11px] font-black uppercase tracking-wider text-red-400">Passo 3</span>
+            <h3 className="text-lg font-black text-white">Abrir a aba Mods e remover o Interactic</h3>
           </div>
+        </div>
 
-          <p className="text-sm text-cobble-200 leading-relaxed">
-            Na aba <strong className="text-white">Mods</strong> da instância no SKlauncher, pesquise por{' '}
+        <ol className="list-decimal list-inside space-y-2 text-sm text-cobble-200 leading-relaxed">
+          <li>
+            No <strong className="text-white">SKlauncher 4.0 ou superior</strong>, clique na instância do <strong className="text-white">COBBLEVERSE</strong> na barra lateral para abrir a aba <strong className="text-white">Mods</strong>.
+          </li>
+          <li>
+            Na barra de busca dos mods instalados, pesquise por{' '}
             <code className="px-1.5 py-0.5 rounded bg-red-950/80 border border-red-500/40 text-red-300 text-xs font-bold">Interactic</code>{' '}
             e clique para <strong className="text-red-300">remover / excluir</strong> o mod direto pelo launcher (ou apague o arquivo <code className="text-red-300 text-xs">interactic-...jar</code> na pasta <code className="text-yellow-300 text-xs">mods/</code>).
-          </p>
-        </section>
-      </div>
+          </li>
+        </ol>
 
-      {/* Step 5: Complementary Mods */}
+        <figure className="rounded-xl overflow-hidden border border-cobble-700/80 bg-cobble-950/80 max-w-3xl">
+          <button
+            type="button"
+            onClick={() =>
+              setLightboxImage({
+                src: '/cobbleverse1.png',
+                alt: 'Selecionar a instância do COBBLEVERSE no SKlauncher',
+                caption: 'Clique na instância do COBBLEVERSE na barra lateral para abrir a aba Mods.',
+              })
+            }
+            className="group relative block w-full cursor-zoom-in focus:outline-none"
+          >
+            <img
+              src="/cobbleverse1.png"
+              alt="Selecionar a instância do COBBLEVERSE no SKlauncher"
+              className="w-full h-auto object-cover transition-transform duration-200 group-hover:scale-[1.01]"
+              loading="lazy"
+            />
+            <span className="absolute top-3 right-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-black/75 border border-white/15 text-white text-[11px] font-bold opacity-80 group-hover:opacity-100 transition-opacity">
+              <ZoomIn className="w-3.5 h-3.5" />
+              Ampliar
+            </span>
+          </button>
+          <figcaption className="px-3.5 py-2 text-xs font-bold text-cobble-300 border-t border-cobble-800">
+            Clique na instância do <strong className="text-white">COBBLEVERSE</strong> na barra lateral para abrir a aba Mods.
+          </figcaption>
+        </figure>
+      </section>
+
+      {/* Step 4: Complementary Mods */}
       <section className="bg-cobble-900/80 border border-cobble-700/80 rounded-2xl p-5 sm:p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -309,7 +330,7 @@ export function InstallGuideView() {
               <PackagePlus className="w-5 h-5" />
             </div>
             <div>
-              <span className="text-[11px] font-black uppercase tracking-wider text-violet-400">Passo 5</span>
+              <span className="text-[11px] font-black uppercase tracking-wider text-violet-400">Passo 4</span>
               <h3 className="text-lg font-black text-white">Buscar e instalar os Mods Complementares</h3>
             </div>
           </div>
@@ -343,6 +364,133 @@ export function InstallGuideView() {
             <Download className="w-4 h-4" />
             Baixar Mods (.zip)
           </a>
+        </div>
+
+        {/* Visual Guide for Option 1 (.zip) & Option 2 (+ Adicionar) */}
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <h4 className="text-xs font-black uppercase tracking-wider text-emerald-300">
+              Se baixou o .zip (extrair direto na pasta mods):
+            </h4>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <figure className="rounded-xl overflow-hidden border border-cobble-700/80 bg-cobble-950/80">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLightboxImage({
+                      src: '/cobbleverse3.png',
+                      alt: 'Clicar em Mais e depois em Abrir pasta no SKlauncher',
+                      caption: '1. Clique em Mais → Abrir pasta na instância do COBBLEVERSE.',
+                    })
+                  }
+                  className="group relative block w-full cursor-zoom-in focus:outline-none"
+                >
+                  <img
+                    src="/cobbleverse3.png"
+                    alt="Clicar em Mais e depois em Abrir pasta no SKlauncher"
+                    className="w-full h-auto object-cover transition-transform duration-200 group-hover:scale-[1.01]"
+                    loading="lazy"
+                  />
+                  <span className="absolute top-3 right-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-black/75 border border-white/15 text-white text-[11px] font-bold opacity-80 group-hover:opacity-100 transition-opacity">
+                    <ZoomIn className="w-3.5 h-3.5" />
+                    Ampliar
+                  </span>
+                </button>
+                <figcaption className="px-3.5 py-2 text-xs font-bold text-cobble-300 border-t border-cobble-800">
+                  1. Clique em <strong className="text-white">Mais → Abrir pasta</strong> na instância do COBBLEVERSE.
+                </figcaption>
+              </figure>
+              <figure className="rounded-xl overflow-hidden border border-cobble-700/80 bg-cobble-950/80">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLightboxImage({
+                      src: '/cobbleverse4.png',
+                      alt: 'Extrair os arquivos do zip dentro da pasta mods',
+                      caption: '2. Abra a pasta mods e extraia todos os arquivos do .zip dentro dela.',
+                    })
+                  }
+                  className="group relative block w-full cursor-zoom-in focus:outline-none"
+                >
+                  <img
+                    src="/cobbleverse4.png"
+                    alt="Extrair os arquivos do zip dentro da pasta mods"
+                    className="w-full h-auto object-cover transition-transform duration-200 group-hover:scale-[1.01]"
+                    loading="lazy"
+                  />
+                  <span className="absolute top-3 right-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-black/75 border border-white/15 text-white text-[11px] font-bold opacity-80 group-hover:opacity-100 transition-opacity">
+                    <ZoomIn className="w-3.5 h-3.5" />
+                    Ampliar
+                  </span>
+                </button>
+                <figcaption className="px-3.5 py-2 text-xs font-bold text-cobble-300 border-t border-cobble-800">
+                  2. Abra a pasta <strong className="text-yellow-300">mods</strong> e extraia todos os arquivos do <code className="text-emerald-300">.zip</code> dentro dela.
+                </figcaption>
+              </figure>
+            </div>
+          </div>
+
+          <div className="space-y-3 pt-2">
+            <h4 className="text-base sm:text-lg font-black text-violet-300">
+              Ou se preferir instalar um por um pelo launcher:
+            </h4>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <figure className="rounded-xl overflow-hidden border border-cobble-700/80 bg-cobble-950/80">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLightboxImage({
+                      src: '/cobbleadicionarmods.png',
+                      alt: 'Clicar no botão + Adicionar dentro da instância do COBBLEVERSE',
+                      caption: '1. Clique em + Adicionar dentro da instância do COBBLEVERSE.',
+                    })
+                  }
+                  className="group relative block w-full cursor-zoom-in focus:outline-none"
+                >
+                  <img
+                    src="/cobbleadicionarmods.png"
+                    alt="Clicar no botão + Adicionar dentro da instância do COBBLEVERSE"
+                    className="w-full h-auto object-cover transition-transform duration-200 group-hover:scale-[1.01]"
+                    loading="lazy"
+                  />
+                  <span className="absolute top-3 right-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-black/75 border border-white/15 text-white text-[11px] font-bold opacity-80 group-hover:opacity-100 transition-opacity">
+                    <ZoomIn className="w-3.5 h-3.5" />
+                    Ampliar
+                  </span>
+                </button>
+                <figcaption className="px-3.5 py-2 text-xs font-bold text-cobble-300 border-t border-cobble-800">
+                  1. Clique em <strong className="text-white">+ Adicionar</strong> dentro da instância do COBBLEVERSE.
+                </figcaption>
+              </figure>
+              <figure className="rounded-xl overflow-hidden border border-cobble-700/80 bg-cobble-950/80">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLightboxImage({
+                      src: '/cobbleverse2.png',
+                      alt: 'Pesquisar pelo nome de cada mod na barra Search mod do SKlauncher',
+                      caption: '2. Pesquise pelo nome de cada mod na barra Search mod... e instale.',
+                    })
+                  }
+                  className="group relative block w-full cursor-zoom-in focus:outline-none"
+                >
+                  <img
+                    src="/cobbleverse2.png"
+                    alt="Pesquisar pelo nome de cada mod na barra Search mod do SKlauncher"
+                    className="w-full h-auto object-cover transition-transform duration-200 group-hover:scale-[1.01]"
+                    loading="lazy"
+                  />
+                  <span className="absolute top-3 right-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-black/75 border border-white/15 text-white text-[11px] font-bold opacity-80 group-hover:opacity-100 transition-opacity">
+                    <ZoomIn className="w-3.5 h-3.5" />
+                    Ampliar
+                  </span>
+                </button>
+                <figcaption className="px-3.5 py-2 text-xs font-bold text-cobble-300 border-t border-cobble-800">
+                  2. Pesquise pelo nome de cada mod na barra <strong className="text-white">Search mod...</strong> e instale.
+                </figcaption>
+              </figure>
+            </div>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -382,6 +530,37 @@ export function InstallGuideView() {
           </span>
         </div>
       </section>
+
+      {/* Lightbox Modal for Enlarged Screenshots */}
+      {lightboxImage && (
+        <div
+          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setLightboxImage(null)}
+          role="dialog"
+          aria-modal="true"
+        >
+          <div
+            className="relative max-w-6xl w-full flex flex-col items-center gap-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setLightboxImage(null)}
+              className="self-end inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cobble-800 hover:bg-cobble-700 border border-cobble-600 text-white text-xs font-bold transition-colors"
+              aria-label="Fechar imagem"
+            >
+              <X className="w-4 h-4" />
+              Fechar
+            </button>
+            <img
+              src={lightboxImage.src}
+              alt={lightboxImage.alt}
+              className="max-h-[82vh] w-auto max-w-full rounded-xl border border-cobble-700 shadow-2xl object-contain"
+            />
+            <p className="text-sm font-bold text-cobble-200 text-center">{lightboxImage.caption}</p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
