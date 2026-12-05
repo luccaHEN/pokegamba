@@ -195,7 +195,17 @@ export function InstallGuideView() {
 
         <ol className="list-decimal list-inside space-y-2 text-sm text-cobble-200 leading-relaxed">
           <li>
-            Acesse o site oficial do <strong className="text-white">SKlauncher 4.0+</strong> (<code className="px-1.5 py-0.5 rounded bg-cobble-950 text-yellow-300 text-xs">next.skmedix.pl</code>) e clique em <strong className="text-white">Download</strong>.
+            Acesse o site oficial do <strong className="text-white">SKlauncher 4.0+</strong> (
+            <a
+              href="https://next.skmedix.pl/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-1.5 py-0.5 rounded bg-cobble-950 text-yellow-300 hover:text-yellow-200 underline underline-offset-2 text-xs font-mono inline-flex items-center gap-1"
+            >
+              next.skmedix.pl
+              <ExternalLink className="w-3 h-3" />
+            </a>
+            ) e clique em <strong className="text-white">Download</strong>.
           </li>
           <li>
             Baixe a versão para <strong className="text-white">Windows (.exe)</strong> (ou <code className="px-1.5 py-0.5 rounded bg-cobble-950 text-cobble-200 text-xs">.jar</code> para Linux/Mac) e execute o launcher.
