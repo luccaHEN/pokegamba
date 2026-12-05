@@ -309,7 +309,7 @@ export function InstallGuideView() {
         </div>
 
         <p className="text-sm text-cobble-300 leading-relaxed">
-          Você pode baixar <strong className="text-white">todos os 9 arquivos de uma vez</strong> pelo pacote <code className="text-yellow-300">.zip</code> abaixo (extrair e colocar na pasta <code className="text-yellow-300">mods/</code> da instância), ou buscar cada nome listado abaixo direto na aba <strong className="text-white">Mods</strong> do SKlauncher 4.0+:
+          Você pode baixar <strong className="text-white">todos os 9 arquivos de uma vez</strong> pelo pacote <code className="text-yellow-300">.zip</code> abaixo (extrair e colocar na pasta <code className="text-yellow-300">mods/</code> da instância), ou buscar cada nome listado abaixo direto na aba <strong className="text-white">Adicionar</strong> dentro da instância do modpack:
         </p>
 
         {/* Download All ZIP Banner */}
