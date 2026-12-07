@@ -1,9 +1,14 @@
-import { useState, useEffect, useMemo } from 'react';
-import { Search, ChevronLeft, ChevronRight, ChevronDown, Filter, ArrowUpDown, RotateCcw, X, Layers, Sparkles } from 'lucide-react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { Search, ChevronLeft, ChevronRight, ChevronDown, Filter, ArrowUpDown, RotateCcw, X, Layers, Sparkles, Crown } from 'lucide-react';
 import { PokemonCard } from '../components/pokemon/PokemonCard';
 import { Button } from '../components/ui/Button';
 import { pokeApi } from '../services/pokeapi';
+import { LEGENDARY_IDS, MYTHICAL_IDS } from '../utils/lottery';
 import type { Pokemon, PokemonListItem } from '../types/pokemon';
+
+const LEGENDARY_SET = new Set(LEGENDARY_IDS);
+const MYTHICAL_SET = new Set(MYTHICAL_IDS);
 
 function levenshtein(s: string, t: string): number {
   if (!s.length) return t.length;
@@ -60,6 +65,16 @@ const GENERATIONS = [
   { id: 9, label: 'Gen 9 (Paldea)', min: 906, max: 1025 },
 ];
 
+type RarityFilter = 'all' | 'legendary' | 'mythical' | 'legendary-mythical' | 'normal';
+
+const RARITY_OPTIONS: { id: RarityFilter; label: string }[] = [
+  { id: 'all', label: 'Todas Raridades' },
+  { id: 'legendary', label: 'Lendários' },
+  { id: 'mythical', label: 'Míticos' },
+  { id: 'legendary-mythical', label: 'Lendários e Míticos' },
+  { id: 'normal', label: 'Comuns' },
+];
+
 type SortOption = 'id-asc' | 'id-desc' | 'name-asc' | 'name-desc';
 
 const SORT_OPTIONS: { id: SortOption; label: string }[] = [
@@ -70,11 +85,20 @@ const SORT_OPTIONS: { id: SortOption; label: string }[] = [
 ];
 
 export default function Pokedex() {
-  const [searchTerm, setSearchTerm] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [selectedType, setSelectedType] = useState('all');
-  const [selectedGen, setSelectedGen] = useState(0);
-  const [sortBy, setSortBy] = useState<SortOption>('id-asc');
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const debouncedSearch = searchParams.get('q') ?? '';
+  const selectedType = searchParams.get('type') ?? 'all';
+  const rawGen = Number(searchParams.get('gen') ?? '0');
+  const selectedGen = GENERATIONS.some(g => g.id === rawGen) ? rawGen : 0;
+  const rawRarity = searchParams.get('rarity') as RarityFilter | null;
+  const selectedRarity: RarityFilter = rawRarity && RARITY_OPTIONS.some(r => r.id === rawRarity) ? rawRarity : 'all';
+  const rawSort = searchParams.get('sort') as SortOption | null;
+  const sortBy: SortOption = rawSort && SORT_OPTIONS.some(s => s.id === rawSort) ? rawSort : 'id-asc';
+  const rawPage = Number(searchParams.get('page') ?? '1');
+  const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) - 1 : 0;
+
+  const [searchTerm, setSearchTerm] = useState(debouncedSearch);
 
   const [typePokemonSet, setTypePokemonSet] = useState<Set<string> | null>(null);
   const [isLoadingTypeFilter, setIsLoadingTypeFilter] = useState(false);
@@ -82,8 +106,35 @@ export default function Pokedex() {
   const [allNames, setAllNames] = useState<PokemonListItem[]>([]);
   const [pokemonList, setPokemonList] = useState<Pokemon[]>([]);
   const [loading, setLoading] = useState(true);
-  const [page, setPage] = useState(0);
   const limit = 20;
+
+  const updateParams = useCallback((updates: Record<string, string | null>, resetPage = false) => {
+    setSearchParams(prev => {
+      const next = new URLSearchParams(prev);
+      for (const [key, value] of Object.entries(updates)) {
+        if (value === null || value === '') {
+          next.delete(key);
+        } else {
+          next.set(key, value);
+        }
+      }
+      if (resetPage) {
+        next.delete('page');
+      }
+      return next;
+    }, { replace: true });
+  }, [setSearchParams]);
+
+  const setPage = useCallback((nextPageOrUpdater: number | ((prev: number) => number)) => {
+    const nextPage = typeof nextPageOrUpdater === 'function' ? nextPageOrUpdater(page) : nextPageOrUpdater;
+    const clamped = Math.max(0, nextPage);
+    updateParams({ page: clamped > 0 ? String(clamped + 1) : null });
+  }, [page, updateParams]);
+
+  // Keep input in sync if URL query param `q` changes externally (e.g. sidebar reset)
+  useEffect(() => {
+    setSearchTerm(debouncedSearch);
+  }, [debouncedSearch]);
 
   // Load all names once for smart search (cached in pokeApi)
   useEffect(() => {
@@ -92,11 +143,12 @@ export default function Pokedex() {
 
   // Debounce search input for silky-smooth typing
   useEffect(() => {
+    if (searchTerm === debouncedSearch) return;
     const timer = setTimeout(() => {
-      setDebouncedSearch(searchTerm);
+      updateParams({ q: searchTerm.trim() || null }, true);
     }, 250);
     return () => clearTimeout(timer);
-  }, [searchTerm]);
+  }, [searchTerm, debouncedSearch, updateParams]);
 
   // Load type members whenever selectedType changes
   useEffect(() => {
@@ -132,11 +184,6 @@ export default function Pokedex() {
     };
   }, [selectedType]);
 
-  // Reset page whenever any search/filter parameter changes
-  useEffect(() => {
-    setPage(0);
-  }, [debouncedSearch, selectedType, selectedGen, sortBy]);
-
   // Pre-indexed list with cached IDs and lowercase names for fast lookups
   const indexedList = useMemo(() => {
     return allNames.map(p => {
@@ -169,6 +216,20 @@ export default function Pokedex() {
 
       // Type filter
       if (typePokemonSet && !typePokemonSet.has(p.name)) {
+        return false;
+      }
+
+      // Rarity filter (Legendary / Mythical / Normal)
+      if (selectedRarity === 'legendary' && !LEGENDARY_SET.has(numId)) {
+        return false;
+      }
+      if (selectedRarity === 'mythical' && !MYTHICAL_SET.has(numId)) {
+        return false;
+      }
+      if (selectedRarity === 'legendary-mythical' && !LEGENDARY_SET.has(numId) && !MYTHICAL_SET.has(numId)) {
+        return false;
+      }
+      if (selectedRarity === 'normal' && (LEGENDARY_SET.has(numId) || MYTHICAL_SET.has(numId))) {
         return false;
       }
 
@@ -210,7 +271,7 @@ export default function Pokedex() {
       if (sortBy === 'name-desc') return b.name.localeCompare(a.name);
       return 0;
     });
-  }, [indexedList, debouncedSearch, selectedGen, typePokemonSet, sortBy]);
+  }, [indexedList, debouncedSearch, selectedGen, selectedRarity, typePokemonSet, sortBy]);
 
   const totalCount = filteredAndSortedList.length;
   const totalPages = Math.max(1, Math.ceil(totalCount / limit));
@@ -247,16 +308,12 @@ export default function Pokedex() {
   }, [filteredAndSortedList, currentPage]);
 
   const hasActiveFilters = Boolean(
-    searchTerm.trim() || selectedType !== 'all' || selectedGen !== 0 || sortBy !== 'id-asc'
+    searchTerm.trim() || selectedType !== 'all' || selectedGen !== 0 || selectedRarity !== 'all' || sortBy !== 'id-asc'
   );
 
   const handleResetFilters = () => {
     setSearchTerm('');
-    setDebouncedSearch('');
-    setSelectedType('all');
-    setSelectedGen(0);
-    setSortBy('id-asc');
-    setPage(0);
+    setSearchParams({}, { replace: true });
   };
 
   return (
@@ -273,7 +330,7 @@ export default function Pokedex() {
               Pokédex
             </h1>
             <p className="text-cobble-300 text-sm mt-1">
-              Catálogo completo de Pokémon com busca inteligente, filtros de tipo, geração e ordenação.
+              Catálogo completo de Pokémon com busca inteligente, filtros de tipo, geração, raridade e ordenação.
             </p>
           </div>
 
@@ -291,10 +348,10 @@ export default function Pokedex() {
         </div>
 
         {/* Filter Controls Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-center">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-center">
           
           {/* 1. Search Input */}
-          <div className="lg:col-span-3 xl:col-span-3 relative">
+          <div className="sm:col-span-2 lg:col-span-1 relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-cobble-400 pointer-events-none" />
             <input
               type="text"
@@ -305,7 +362,10 @@ export default function Pokedex() {
             />
             {searchTerm && (
               <button
-                onClick={() => setSearchTerm('')}
+                onClick={() => {
+                  setSearchTerm('');
+                  updateParams({ q: null }, true);
+                }}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-cobble-400 hover:text-white transition-colors"
                 title="Limpar busca"
               >
@@ -315,11 +375,11 @@ export default function Pokedex() {
           </div>
 
           {/* 2. Type Filter */}
-          <div className="lg:col-span-3 xl:col-span-3 relative flex items-center bg-cobble-900 border-2 border-cobble-700 rounded-lg focus-within:border-yellow-400 transition-colors shadow-inner">
+          <div className="relative flex items-center bg-cobble-900 border-2 border-cobble-700 rounded-lg focus-within:border-yellow-400 transition-colors shadow-inner">
             <Filter className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-cobble-400 pointer-events-none shrink-0" />
             <select
               value={selectedType}
-              onChange={(e) => setSelectedType(e.target.value)}
+              onChange={(e) => updateParams({ type: e.target.value === 'all' ? null : e.target.value }, true)}
               className="w-full bg-transparent text-white font-bold text-xs pl-8 pr-7 py-2 outline-none cursor-pointer appearance-none truncate capitalize"
               title="Filtrar por Tipo"
             >
@@ -333,11 +393,14 @@ export default function Pokedex() {
           </div>
 
           {/* 3. Generation Filter */}
-          <div className="lg:col-span-3 xl:col-span-3 relative flex items-center bg-cobble-900 border-2 border-cobble-700 rounded-lg focus-within:border-yellow-400 transition-colors shadow-inner">
+          <div className="relative flex items-center bg-cobble-900 border-2 border-cobble-700 rounded-lg focus-within:border-yellow-400 transition-colors shadow-inner">
             <Layers className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-cobble-400 pointer-events-none shrink-0" />
             <select
               value={selectedGen}
-              onChange={(e) => setSelectedGen(Number(e.target.value))}
+              onChange={(e) => {
+                const val = Number(e.target.value);
+                updateParams({ gen: val === 0 ? null : String(val) }, true);
+              }}
               className="w-full bg-transparent text-white font-bold text-xs pl-8 pr-7 py-2 outline-none cursor-pointer appearance-none truncate"
               title="Filtrar por Geração"
             >
@@ -350,12 +413,30 @@ export default function Pokedex() {
             <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-cobble-400 pointer-events-none shrink-0" />
           </div>
 
-          {/* 4. Sort Selector */}
-          <div className="lg:col-span-3 xl:col-span-3 relative flex items-center bg-cobble-900 border-2 border-cobble-700 rounded-lg focus-within:border-yellow-400 transition-colors shadow-inner">
+          {/* 4. Rarity / Legendary Filter */}
+          <div className="relative flex items-center bg-cobble-900 border-2 border-cobble-700 rounded-lg focus-within:border-yellow-400 transition-colors shadow-inner">
+            <Crown className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-purple-400 pointer-events-none shrink-0" />
+            <select
+              value={selectedRarity}
+              onChange={(e) => updateParams({ rarity: e.target.value === 'all' ? null : e.target.value }, true)}
+              className="w-full bg-transparent text-white font-bold text-xs pl-8 pr-7 py-2 outline-none cursor-pointer appearance-none truncate"
+              title="Filtrar por Raridade (Lendários / Míticos)"
+            >
+              {RARITY_OPTIONS.map(r => (
+                <option key={r.id} value={r.id} className="bg-cobble-900 text-white font-medium">
+                  {r.label}
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-cobble-400 pointer-events-none shrink-0" />
+          </div>
+
+          {/* 5. Sort Selector */}
+          <div className="relative flex items-center bg-cobble-900 border-2 border-cobble-700 rounded-lg focus-within:border-yellow-400 transition-colors shadow-inner">
             <ArrowUpDown className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-yellow-400 pointer-events-none shrink-0" />
             <select
               value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as SortOption)}
+              onChange={(e) => updateParams({ sort: e.target.value === 'id-asc' ? null : e.target.value }, true)}
               className="w-full bg-transparent text-yellow-300 font-bold text-xs pl-8 pr-7 py-2 outline-none cursor-pointer appearance-none truncate"
               title="Ordenar Pokémon"
             >
