@@ -82,6 +82,29 @@ const COMPLEMENTARY_MODS: ComplementaryMod[] = [
     description: 'Bússola especial para localizar estruturas raras pelo mundo (templos, vilas, Trial Chambers, etc.).',
     category: 'Exploração',
   },
+  {
+    id: 'better-furnaces-reforged',
+    name: 'Better Furnaces Reforged',
+    fileHint: 'BetterFurnacesReforged-1.21.1-1.1.2518.1-fabric.jar + FactoryAPI-1.21.1-2.2.9-fabric.jar',
+    description: 'Adiciona fornalhas aprimoradas (ferro, ouro, diamante, obsidiana, etc.) que fundem itens muito mais rápido e suportam upgrades.',
+    category: 'Utilidade',
+    note: 'Inclui os 2 arquivos (Better Furnaces Reforged e a dependência obrigatória Factory API) para 1.21.1 Fabric.',
+  },
+  {
+    id: 'construction-wand',
+    name: 'Construction Wand',
+    fileHint: 'constructionwand-1.0.6+1.21.1.jar',
+    description: 'Adiciona varinhas de construção que permitem colocar vários blocos de uma só vez, agilizando grandes construções.',
+    category: 'Utilidade',
+  },
+  {
+    id: 'inventory-profiles-next',
+    name: 'Inventory Profiles Next',
+    fileHint: 'InventoryProfilesNext-fabric-1.21.1-2.2.6.jar + libIPN-fabric-1.21.1-6.6.3.jar',
+    description: 'Organiza automaticamente inventário e baús com um clique, além de repor ferramentas/blocos na hotbar.',
+    category: 'Utilidade',
+    note: 'Inclui os 2 arquivos (Inventory Profiles Next e a dependência obrigatória libIPN) para 1.21.1 Fabric.',
+  },
 ];
 
 const STEPS = [
@@ -340,7 +363,7 @@ export function InstallGuideView() {
         </div>
 
         <p className="text-sm text-cobble-300 leading-relaxed">
-          Você pode baixar <strong className="text-white">todos os 9 arquivos de uma vez</strong> pelo pacote <code className="text-yellow-300">.zip</code> abaixo (extrair e colocar na pasta <code className="text-yellow-300">mods/</code> da instância), ou buscar cada nome listado abaixo direto na aba <strong className="text-white">Adicionar</strong> dentro da instância do modpack:
+          Você pode baixar <strong className="text-white">todos os 14 arquivos de uma vez</strong> pelo pacote <code className="text-yellow-300">.zip</code> abaixo (extrair e colocar na pasta <code className="text-yellow-300">mods/</code> da instância), ou buscar cada nome listado abaixo direto na aba <strong className="text-white">Adicionar</strong> dentro da instância do modpack:
         </p>
 
         {/* Download All ZIP Banner */}
@@ -349,11 +372,11 @@ export function InstallGuideView() {
             <div className="flex items-center gap-2">
               <span className="text-sm font-black text-white">Pacote Completo dos Mods Complementares</span>
               <span className="text-[11px] font-black px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                11,9 MB • .ZIP
+                15,4 MB • .ZIP
               </span>
             </div>
             <p className="text-xs text-cobble-300">
-              Contém os 9 arquivos <code className="text-cobble-200">.jar</code> prontos para Fabric 1.21.1. Basta extrair dentro da pasta <code className="text-yellow-300">mods/</code> da instância.
+              Contém os 14 arquivos <code className="text-cobble-200">.jar</code> prontos para Fabric 1.21.1. Basta extrair dentro da pasta <code className="text-yellow-300">mods/</code> da instância.
             </p>
           </div>
           <a
