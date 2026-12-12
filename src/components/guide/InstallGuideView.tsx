@@ -105,6 +105,13 @@ const COMPLEMENTARY_MODS: ComplementaryMod[] = [
     category: 'Utilidade',
     note: 'Inclui os 2 arquivos (Inventory Profiles Next e a dependência obrigatória libIPN) para 1.21.1 Fabric.',
   },
+  {
+    id: 'corpse-graves',
+    name: 'Corpse Graves',
+    fileHint: 'corpsegraves-1.1.0+1.21.1.jar',
+    description: 'Ao morrer, guarda seus itens e XP em um túmulo protegido com holograma para você recuperar tudo sem risco de perder o loot.',
+    category: 'Utilidade',
+  },
 ];
 
 const STEPS = [
@@ -363,7 +370,7 @@ export function InstallGuideView() {
         </div>
 
         <p className="text-sm text-cobble-300 leading-relaxed">
-          Você pode baixar <strong className="text-white">todos os 14 arquivos de uma vez</strong> pelo pacote <code className="text-yellow-300">.zip</code> abaixo (extrair e colocar na pasta <code className="text-yellow-300">mods/</code> da instância), ou buscar cada nome listado abaixo direto na aba <strong className="text-white">Adicionar</strong> dentro da instância do modpack:
+          Você pode baixar <strong className="text-white">todos os 15 arquivos de uma vez</strong> pelo pacote <code className="text-yellow-300">.zip</code> abaixo (extrair e colocar na pasta <code className="text-yellow-300">mods/</code> da instância), ou buscar cada nome listado abaixo direto na aba <strong className="text-white">Adicionar</strong> dentro da instância do modpack:
         </p>
 
         {/* Download All ZIP Banner */}
@@ -376,7 +383,7 @@ export function InstallGuideView() {
               </span>
             </div>
             <p className="text-xs text-cobble-300">
-              Contém os 14 arquivos <code className="text-cobble-200">.jar</code> prontos para Fabric 1.21.1. Basta extrair dentro da pasta <code className="text-yellow-300">mods/</code> da instância.
+              Contém os 15 arquivos <code className="text-cobble-200">.jar</code> prontos para Fabric 1.21.1. Basta extrair dentro da pasta <code className="text-yellow-300">mods/</code> da instância.
             </p>
           </div>
           <a
