@@ -1,4 +1,5 @@
 import { pokeApi } from '../services/pokeapi';
+import { STARTER_POKEMON_DEFS } from './starters';
 import type { Pokemon } from '../types/pokemon';
 
 export interface LotteryFilters {
@@ -9,11 +10,14 @@ export interface LotteryFilters {
   splitGenerationsEqually?: boolean;
   allowLegendary?: boolean;
   allowMythical?: boolean;
+  allowStarters?: boolean;
   rarity?: 'all' | 'normal' | 'legendary' | 'mythical';
   evolution?: 'all' | 'base' | 'evolved' | '1' | '2' | '3';
   uniqueTypes?: boolean;
   uniqueEvolutions?: boolean;
 }
+
+export const STARTER_FAMILY_IDS: number[] = STARTER_POKEMON_DEFS.flatMap(s => [s.id, s.id + 1, s.id + 2]);
 
 export function getPokemonGeneration(id: number): number {
   if (id <= 151) return 1;
@@ -172,6 +176,10 @@ export async function drawPokemon(
       }
     }
 
+    if (filters.allowStarters === false) {
+      possibleIds = possibleIds.filter(id => !STARTER_FAMILY_IDS.includes(id));
+    }
+
     const needsSpeciesCheck =
       (filters.evolution && filters.evolution !== 'all') ||
       excludeEvolutionChainUrls.length > 0;
@@ -184,8 +192,30 @@ export async function drawPokemon(
       t => t !== filters.type1 && (filters.type2 === 'none' || t !== filters.type2)
     );
 
+    // Pre-filter possibleIds by excluded types using cached /type/{t} endpoints
+    if (effectiveExcludeTypes.length > 0 && possibleIds.length > 0) {
+      const excludedTypeResults = await Promise.all(
+        effectiveExcludeTypes.map(t => pokeApi.get<any>(`/type/${t}`).catch(() => null))
+      );
+      const excludedTypeIds = new Set<number>();
+      for (const typeData of excludedTypeResults) {
+        if (typeData?.pokemon) {
+          for (const p of typeData.pokemon) {
+            const urlParts = p.pokemon.url.split('/');
+            const id = parseInt(urlParts[urlParts.length - 2], 10);
+            if (!isNaN(id) && id <= 10000) {
+              excludedTypeIds.add(id);
+            }
+          }
+        }
+      }
+      if (excludedTypeIds.size > 0) {
+        possibleIds = possibleIds.filter(id => !excludedTypeIds.has(id));
+      }
+    }
+
     // Increase attempts since we might need to filter unique types and evolution stages via API
-    for (let attempts = 0; attempts < 60; attempts++) {
+    for (let attempts = 0; attempts < 100; attempts++) {
       if (possibleIds.length === 0) throw new Error("Nenhum Pokémon encontrado com esses filtros.");
       
       const randomIndex = Math.floor(Math.random() * possibleIds.length);

@@ -1,8 +1,8 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { 
   Dices, Filter, Settings2, Sparkles, RefreshCw, History as HistoryIcon, 
-  Users, Plus, X, Share2, Check, Zap, Image as ImageIcon, Crown, AlertTriangle, BookOpen, Volume2, VolumeX, Scale, ChevronDown
+  Users, Plus, X, Share2, Check, Zap, Image as ImageIcon, Crown, AlertTriangle, BookOpen, Volume2, VolumeX, Scale, ChevronDown, ShieldCheck
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Button } from '../components/ui/Button';
@@ -15,8 +15,10 @@ import { formatLotteryForDiscord, copyToClipboard } from '../utils/discord';
 import { generateLotteryCardImage, copyImageBlobToClipboard, downloadImageBlob } from '../utils/cardGenerator';
 
 import { Gachapon } from '../components/lottery/Gachapon';
+import { TypeWheel, type TypeWheelHandle } from '../components/lottery/TypeWheel';
 import { CardReveal } from '../components/pokemon/CardReveal';
 import { PokemonTypeBadge, formatPokemonType } from '../components/pokemon/PokemonTypeBadge';
+import { getTypeIconUrl, getTypeVisualMeta } from '../utils/typeMeta';
 import { StartersDraftBoard } from '../components/lottery/StartersDraftBoard';
 import { StartersRoulette } from '../components/lottery/StartersRoulette';
 import { StarterShinyDraw } from '../components/lottery/StarterShinyDraw';
@@ -133,8 +135,17 @@ export default function Lottery() {
   });
 
   // Tab 2: Type Roulette State
+  const typeWheelRef = useRef<TypeWheelHandle>(null);
   const [drawnType, setDrawnType] = useState<string | null>(null);
   const [isDrawingType, setIsDrawingType] = useState(false);
+  const [typeWheelSound, setTypeWheelSound] = useLocalStorage<boolean>('cobblemon-wheel-sound', true);
+  const [typeQuantity, setTypeQuantity] = useLocalStorage<number>('cobblemon-type-lottery-quantity', 6);
+  const [typeUniqueSecondaryTypes, setTypeUniqueSecondaryTypes] = useLocalStorage<boolean>('cobblemon-type-unique-secondary', true);
+  const [typeUniqueEvolutions, setTypeUniqueEvolutions] = useLocalStorage<boolean>('cobblemon-type-unique-evolutions', true);
+  const [typeAllowedGenerations, setTypeAllowedGenerations] = useLocalStorage<number[]>('cobblemon-type-generations', []);
+  const [typeAllowLegendary, setTypeAllowLegendary] = useLocalStorage<boolean>('cobblemon-type-allow-legendary', true);
+  const [typeAllowStarters, setTypeAllowStarters] = useLocalStorage<boolean>('cobblemon-type-allow-starters', true);
+  const [typeEvolution, setTypeEvolution] = useLocalStorage<'all' | 'base' | 'evolved'>('cobblemon-type-evolution', 'all');
 
   // Draw & Results State
   const [results, setResults] = useLocalStorage<Pokemon[]>('cobblemon-lottery-results', []);
@@ -253,22 +264,45 @@ export default function Lottery() {
   };
 
   const isEvolutionDisabled = ['legendary', 'mythical'].includes(filters.rarity || 'all');
+  const hasCustomTypeConfig =
+    typeQuantity !== 6 ||
+    !typeUniqueSecondaryTypes ||
+    !typeUniqueEvolutions ||
+    !typeAllowLegendary ||
+    !typeAllowStarters ||
+    typeAllowedGenerations.length > 0 ||
+    typeEvolution !== 'all';
 
   // ==================== HANDLERS: TYPE ROULETTE ====================
-  const handleDrawType = async () => {
-    if (isDrawingType) return;
+  const handleSpinTypeWheel = () => {
+    if (isDrawingType || isDrawing) return;
+    typeWheelRef.current?.spin();
+  };
+
+  const handleTypeWheelSpinStart = () => {
     setIsDrawingType(true);
-    
-    const actualTypes = TYPES.filter(t => t !== 'all');
-    let finalType = 'normal';
-    
-    for (let i = 0; i < 15; i++) {
-      finalType = actualTypes[Math.floor(Math.random() * actualTypes.length)];
-      setDrawnType(finalType);
-      await new Promise(resolve => setTimeout(resolve, 80 + i * 10)); 
-    }
-    
+    setErrorMsg(null);
+  };
+
+  const handleTypeWheelSpinComplete = (winnerType: string) => {
     setIsDrawingType(false);
+    setDrawnType(winnerType);
+  };
+
+  const handleToggleTypeGeneration = (genId: number) => {
+    setTypeAllowedGenerations((prev) =>
+      prev.includes(genId) ? prev.filter((id) => id !== genId) : [...prev, genId].sort((a, b) => a - b)
+    );
+  };
+
+  const handleResetTypeConfig = () => {
+    setTypeQuantity(6);
+    setTypeUniqueSecondaryTypes(true);
+    setTypeUniqueEvolutions(true);
+    setTypeAllowLegendary(true);
+    setTypeAllowStarters(true);
+    setTypeAllowedGenerations([]);
+    setTypeEvolution('all');
   };
 
   // ==================== CORE DRAW FUNCTION ====================
@@ -443,10 +477,16 @@ export default function Lottery() {
       }
 
       const sessionFilters = [
-        activeFilters.type1 && activeFilters.type1 !== 'all' ? `Tipo 1: ${activeFilters.type1}` : '',
-        activeFilters.type2 && activeFilters.type2 !== 'all' ? (activeFilters.type2 === 'none' ? 'Tipo 2: Nenhum' : `Tipo 2: ${activeFilters.type2}`) : '',
+        activeFilters.type1 && activeFilters.type1 !== 'all'
+          ? (activeFilters.type2 && activeFilters.type2 !== 'all'
+              ? `Tipo 1: ${formatPokemonType(activeFilters.type1)}`
+              : `Contém tipo: ${formatPokemonType(activeFilters.type1)} (1º ou 2º)`)
+          : '',
+        activeFilters.type2 && activeFilters.type2 !== 'all' ? (activeFilters.type2 === 'none' ? 'Tipo 2: Nenhum' : `Tipo 2: ${formatPokemonType(activeFilters.type2)}`) : '',
         gensLabel,
         activeFilters.rarity && activeFilters.rarity !== 'all' ? `Raridade: ${activeFilters.rarity}` : '',
+        activeFilters.allowLegendary === false ? 'Sem lendários' : '',
+        activeFilters.allowStarters === false ? 'Sem iniciais' : '',
         activeFilters.evolution && activeFilters.evolution !== 'all' ? `Evolução: ${activeFilters.evolution}` : '',
         activeFilters.uniqueTypes ? 'Sem tipos repetidos' : '',
         isUniqueEvolutions ? 'Sem evoluções repetidas' : ''
@@ -480,16 +520,18 @@ export default function Lottery() {
     const typeFilters: LotteryFilters = {
       type1: drawnType,
       type2: 'all',
-      generation: 0,
+      generation: typeAllowedGenerations.length === 1 ? typeAllowedGenerations[0] : 0,
+      generations: typeAllowedGenerations,
       rarity: 'all',
-      evolution: 'all',
-      allowLegendary: true,
-      allowMythical: true,
-      uniqueTypes: false,
-      uniqueEvolutions: true
+      evolution: typeEvolution,
+      allowLegendary: typeAllowLegendary,
+      allowMythical: typeAllowLegendary,
+      allowStarters: typeAllowStarters,
+      uniqueTypes: typeUniqueSecondaryTypes,
+      uniqueEvolutions: typeUniqueEvolutions
     };
 
-    handleDraw(quantity, typeFilters);
+    handleDraw(typeQuantity, typeFilters);
   };
 
   // ==================== HANDLERS: STARTERS DRAFT (27 STARTERS) ====================
@@ -764,7 +806,7 @@ export default function Lottery() {
       if (drawnType && !isDrawingType) {
         handleDrawFromRouletteType();
       } else {
-        handleDrawType();
+        handleSpinTypeWheel();
       }
     }
   };
@@ -950,7 +992,7 @@ export default function Lottery() {
   };
 
   return (
-    <div className="max-w-[1400px] mx-auto space-y-4 animate-in fade-in duration-300 relative">
+    <div className="max-w-[1440px] mx-auto flex flex-col gap-3 lg:h-[calc(100dvh-4rem)] lg:overflow-hidden animate-in fade-in duration-300 relative">
       
       {/* Error Modal */}
       <AnimatePresence>
@@ -988,7 +1030,7 @@ export default function Lottery() {
       </AnimatePresence>
 
       {/* Unified Top Bar: Mode Tabs + Session Actions */}
-      <div className="bg-cobble-900/90 backdrop-blur-md p-2 rounded-2xl border border-cobble-700/80 shadow-xl flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2 relative z-10">
+      <div className="shrink-0 bg-cobble-900/90 backdrop-blur-md p-1.5 rounded-2xl border border-white/10 shadow-[0_10px_30px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.05)] flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2 relative z-10">
         <div className="flex flex-wrap gap-1.5 flex-1">
           {[
             { id: 'custom' as const, label: 'Sorteio Normal', icon: Settings2, activeClass: 'bg-blue-500/20 border-blue-400/60 text-blue-200' },
@@ -1002,7 +1044,7 @@ export default function Lottery() {
                 key={tab.id}
                 onClick={() => setLotteryTab(tab.id)}
                 className={cn(
-                  'flex-1 min-w-[125px] py-2.5 px-3.5 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all border cursor-pointer',
+                  'flex-1 min-w-[125px] py-2 px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all border cursor-pointer',
                   isActive
                     ? cn(tab.activeClass, 'shadow-sm')
                     : 'border-transparent text-cobble-300 hover:text-white hover:bg-cobble-800/70'
@@ -1019,7 +1061,7 @@ export default function Lottery() {
           <button
             type="button"
             onClick={() => setIsTrainerWheelOpen(true)}
-            className="px-3.5 py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-yellow-300 border border-yellow-500/40 text-xs font-black flex items-center gap-2 transition-all cursor-pointer"
+            className="px-3 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-yellow-300 border border-yellow-500/40 text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer"
             title="Abrir a roleta circular para sortear a ordem dos treinadores"
           >
             <span>🎡</span>
@@ -1034,7 +1076,7 @@ export default function Lottery() {
           <button
             type="button"
             onClick={() => setIsHistoryDrawerOpen(true)}
-            className="px-3.5 py-2.5 rounded-xl bg-cobble-950/80 hover:bg-cobble-800 text-cobble-200 hover:text-white border border-cobble-700 hover:border-yellow-500/60 text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer group"
+            className="px-3 py-2 rounded-xl bg-cobble-950/80 hover:bg-cobble-800 text-cobble-200 hover:text-white border border-cobble-700 hover:border-yellow-500/60 text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer group"
             title="Abrir histórico da sessão"
           >
             <HistoryIcon className="w-4 h-4 text-yellow-400 group-hover:-rotate-12 transition-transform" />
@@ -1049,12 +1091,20 @@ export default function Lottery() {
       </div>
 
       {/* Main Workspace: Stage (Left) + Controls (Right) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 relative z-10 items-start">
+      <div className="lg:flex-1 lg:min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3.5 relative z-10 items-stretch">
 
-        {/* STAGE COLUMN: Gachapon Machine OR Starters Draft Board */}
-        <div className="lg:col-span-7 flex flex-col items-center justify-between bg-cobble-900/75 backdrop-blur-md rounded-3xl border border-cobble-700/80 p-5 sm:p-7 shadow-2xl relative min-h-[560px]">
+        {/* STAGE COLUMN: Gachapon Machine, Type Wheel OR Starters Draft Board */}
+        <div className="lg:col-span-7 lg:h-full min-h-[440px] lg:min-h-0 flex flex-col items-center justify-between bg-gradient-to-b from-cobble-900/90 to-cobble-950/90 backdrop-blur-md rounded-3xl border border-white/10 p-4 sm:p-5 shadow-[0_20px_50px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.06)] relative overflow-hidden">
+          {lotteryTab === 'type' && drawnType && (
+            <div
+              className="absolute inset-0 pointer-events-none opacity-20 transition-all duration-500"
+              style={{
+                background: `radial-gradient(circle at 50% 45%, ${getTypeVisualMeta(drawnType).color}, transparent 68%)`,
+              }}
+            />
+          )}
           {/* Stage Top Status Pills */}
-          <div className="w-full flex flex-wrap items-center justify-between gap-2 mb-4">
+          <div className="w-full shrink-0 flex flex-wrap items-center justify-between gap-2 mb-2 relative z-10">
             <div className="flex flex-wrap items-center gap-2">
               <div className="px-3 py-1 bg-cobble-950/80 border border-cobble-700 rounded-full flex items-center gap-2 text-xs font-bold">
                 <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
@@ -1067,6 +1117,28 @@ export default function Lottery() {
                 <span className="text-xs bg-emerald-500/15 text-emerald-300 px-3 py-1 rounded-full border border-emerald-500/35 font-bold">
                   {27 - Object.keys(claimedStarters).length}/27 Restantes
                 </span>
+              ) : lotteryTab === 'type' ? (
+                <>
+                  <span className="text-xs bg-cobble-950/80 text-cobble-200 px-3 py-1 rounded-full border border-cobble-700 font-bold">
+                    {typeQuantity} Pokémon
+                  </span>
+                  {typeUniqueSecondaryTypes && (
+                    <span className="text-xs bg-emerald-500/15 text-emerald-300 px-3 py-1 rounded-full border border-emerald-500/35 font-bold">
+                      Tipos Secundários Únicos
+                    </span>
+                  )}
+                  {!typeAllowLegendary && (
+                    <span className="text-xs bg-red-500/15 text-red-300 px-3 py-1 rounded-full border border-red-500/35 font-bold">
+                      Sem Lendários
+                    </span>
+                  )}
+                  {!typeAllowStarters && (
+                    <span className="text-xs bg-red-500/15 text-red-300 px-3 py-1 rounded-full border border-red-500/35 font-bold">
+                      Sem Iniciais
+                    </span>
+                  )}
+                  {drawnType && <PokemonTypeBadge type={drawnType} />}
+                </>
               ) : (filters.uniqueTypes !== false) && (
                 <span className="text-xs bg-yellow-500/10 text-yellow-300 px-3 py-1 rounded-full border border-yellow-500/30 font-bold">
                   Sem Repetir
@@ -1085,7 +1157,7 @@ export default function Lottery() {
           </div>
 
           {/* Centerpiece */}
-          <div className="flex-1 w-full flex items-center justify-center my-2">
+          <div className="flex-1 min-h-0 w-full flex items-center justify-center relative z-10">
             {lotteryTab === 'starters' ? (
               <StartersDraftBoard
                 claimedStarters={claimedStarters}
@@ -1094,56 +1166,170 @@ export default function Lottery() {
                 onSelectStarter={(starter) => playStarterSound(starter.id)}
                 className="w-full"
               />
+            ) : lotteryTab === 'type' ? (
+              isDrawing && drawnType ? (
+                <div className="flex flex-col items-center justify-center text-center py-8 px-4 w-full max-w-md">
+                  <div className="relative w-36 h-36 flex items-center justify-center mb-4">
+                    <div
+                      className="absolute inset-0 rounded-full blur-2xl opacity-50 animate-pulse"
+                      style={{ backgroundColor: getTypeVisualMeta(drawnType).color }}
+                    />
+                    <motion.div
+                      animate={{ rotate: 360 }}
+                      transition={{ repeat: Infinity, duration: 2.2, ease: 'linear' }}
+                      className="absolute inset-2 rounded-full border-4 border-dashed border-yellow-400/75"
+                    />
+                    <div
+                      className="relative z-10 w-24 h-24 rounded-full border-4 border-yellow-300 shadow-2xl flex items-center justify-center"
+                      style={{ backgroundColor: getTypeVisualMeta(drawnType).color }}
+                    >
+                      <img
+                        src={getTypeIconUrl(drawnType)}
+                        alt={formatPokemonType(drawnType)}
+                        className="w-12 h-12 object-contain drop-shadow"
+                      />
+                    </div>
+                  </div>
+
+                  <PokemonTypeBadge type={drawnType} className="text-sm px-4 py-1" />
+                  <h3 className="mt-3 text-xl font-black text-white tracking-wide">
+                    Sorteando {typeQuantity} Pokémon ({formatPokemonType(drawnType)})...
+                  </h3>
+                  <p className="mt-1.5 text-xs text-cobble-300 font-medium">
+                    {typeUniqueSecondaryTypes
+                      ? `Garantindo nenhum tipo repetido além de ${formatPokemonType(drawnType)}`
+                      : `Buscando Pokémon do tipo ${formatPokemonType(drawnType)}`}
+                  </p>
+                  {drawingQueue.length > 0 && (
+                    <p className="mt-3 text-xs font-bold text-yellow-400 animate-pulse">
+                      Preparando {drawingQueue.length} Pokémon...
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <TypeWheel
+                  ref={typeWheelRef}
+                  selectedType={drawnType}
+                  isSpinning={isDrawingType}
+                  onSpinStart={handleTypeWheelSpinStart}
+                  onSpinComplete={handleTypeWheelSpinComplete}
+                  soundEnabled={typeWheelSound}
+                  onToggleSound={() => setTypeWheelSound(!typeWheelSound)}
+                  disabled={isDrawing}
+                  size={350}
+                />
+              )
             ) : (
               <Gachapon isDrawing={isDrawing} queue={drawingQueue} />
             )}
           </div>
 
           {/* Primary Spin CTA */}
-          <div className="w-full max-w-md pt-4">
-            <Button
-              onClick={handleMasterSpin}
-              disabled={isDrawing || isDrawingType || isSpinningStarter || (lotteryTab === 'starters' && 27 - Object.keys(claimedStarters).length === 0)}
-              size="lg"
-              className={cn(
-                'w-full py-4 sm:py-5 text-xl sm:text-2xl font-black shadow-xl transition-all rounded-2xl active:scale-95 cursor-pointer',
-                lotteryTab === 'starters'
-                  ? '!bg-emerald-600 hover:!bg-emerald-500 !border-emerald-800 text-white'
-                  : lotteryTab === 'type' && !drawnType
-                  ? '!bg-blue-600 hover:!bg-blue-500 !border-blue-800'
-                  : '!bg-gradient-to-r !from-yellow-400 !to-yellow-500 hover:!from-yellow-300 hover:!to-yellow-400 !text-slate-950 !border-yellow-600 shadow-yellow-500/20'
-              )}
-            >
-              {isDrawing || isDrawingType || isSpinningStarter ? (
-                <motion.div
-                  animate={{ rotate: 360 }}
-                  transition={{ repeat: Infinity, duration: 1, ease: 'linear' }}
-                  className="mr-3"
+          <div className="w-full max-w-lg pt-2 shrink-0 relative z-10">
+            {lotteryTab === 'type' ? (
+              drawnType && !isDrawingType ? (
+                <div className="flex flex-col sm:flex-row gap-2 w-full">
+                  <Button
+                    onClick={handleDrawFromRouletteType}
+                    disabled={isDrawing}
+                    size="sm"
+                    className="flex-1 py-2.5 px-4 text-sm font-black shadow-xl transition-all rounded-xl active:scale-95 cursor-pointer whitespace-nowrap !bg-gradient-to-r !from-yellow-400 !to-yellow-500 hover:!from-yellow-300 hover:!to-yellow-400 !text-slate-950 !border-yellow-600 shadow-yellow-500/20"
+                  >
+                    {isDrawing ? (
+                      <motion.div
+                        animate={{ rotate: 360 }}
+                        transition={{ repeat: Infinity, duration: 1, ease: 'linear' }}
+                        className="mr-2 shrink-0"
+                      >
+                        <Dices className="w-4 h-4" />
+                      </motion.div>
+                    ) : (
+                      <Zap className="mr-1.5 w-4 h-4 shrink-0" />
+                    )}
+                    <span className="truncate">
+                      {isDrawing
+                        ? 'Sorteando...'
+                        : `Sortear ${typeQuantity} • ${formatPokemonType(drawnType)}`}
+                    </span>
+                  </Button>
+
+                  <Button
+                    onClick={handleSpinTypeWheel}
+                    disabled={isDrawing || isDrawingType}
+                    variant="secondary"
+                    size="sm"
+                    className="py-2.5 px-4 text-xs sm:text-sm font-black rounded-xl border-cobble-600 hover:border-yellow-400 cursor-pointer shrink-0 whitespace-nowrap"
+                    title="Girar a roleta para sortear outro tipo"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5 mr-1.5 shrink-0" />
+                    <span>Outro Tipo</span>
+                  </Button>
+                </div>
+              ) : (
+                <Button
+                  onClick={handleSpinTypeWheel}
+                  disabled={isDrawing || isDrawingType}
+                  size="sm"
+                  className="w-full py-3 px-5 text-sm sm:text-base font-black shadow-xl transition-all rounded-xl active:scale-95 cursor-pointer whitespace-nowrap !bg-blue-600 hover:!bg-blue-500 !border-blue-800 text-white"
                 >
-                  <Dices className="w-7 h-7" />
-                </motion.div>
-              ) : (
-                <Dices className="mr-3 w-7 h-7" />
-              )}
-              {isDrawing || isSpinningStarter ? (
-                isSpinningStarter ? 'Girando Roleta...' : 'Sorteando...'
-              ) : (
-                lotteryTab === 'starters' ? (
-                  activeSelectedTrainer !== 'all' ? `GIRAR INICIAL! (${activeSelectedTrainer})` : 'GIRAR INICIAL!'
-                ) :
-                lotteryTab === 'type' && !drawnType ? 'GIRAR TIPO!' : `GIRAR! (${quantity})`
-              )}
-            </Button>
+                  {isDrawingType ? (
+                    <motion.div
+                      animate={{ rotate: 360 }}
+                      transition={{ repeat: Infinity, duration: 1, ease: 'linear' }}
+                      className="mr-2 shrink-0"
+                    >
+                      <Dices className="w-5 h-5" />
+                    </motion.div>
+                  ) : (
+                    <Sparkles className="mr-2 w-4 h-4 shrink-0" />
+                  )}
+                  <span>{isDrawingType ? 'Girando Roleta...' : 'Girar Roleta de Tipo!'}</span>
+                </Button>
+              )
+            ) : (
+              <Button
+                onClick={handleMasterSpin}
+                disabled={isDrawing || isDrawingType || isSpinningStarter || (lotteryTab === 'starters' && 27 - Object.keys(claimedStarters).length === 0)}
+                size="sm"
+                className={cn(
+                  'w-full py-3 px-5 text-sm sm:text-base font-black shadow-xl transition-all rounded-xl active:scale-95 cursor-pointer whitespace-nowrap',
+                  lotteryTab === 'starters'
+                    ? '!bg-emerald-600 hover:!bg-emerald-500 !border-emerald-800 text-white'
+                    : '!bg-gradient-to-r !from-yellow-400 !to-yellow-500 hover:!from-yellow-300 hover:!to-yellow-400 !text-slate-950 !border-yellow-600 shadow-yellow-500/20'
+                )}
+              >
+                {isDrawing || isDrawingType || isSpinningStarter ? (
+                  <motion.div
+                    animate={{ rotate: 360 }}
+                    transition={{ repeat: Infinity, duration: 1, ease: 'linear' }}
+                    className="mr-2 shrink-0"
+                  >
+                    <Dices className="w-5 h-5" />
+                  </motion.div>
+                ) : (
+                  <Dices className="mr-2 w-5 h-5 shrink-0" />
+                )}
+                <span>
+                  {isDrawing || isSpinningStarter ? (
+                    isSpinningStarter ? 'Girando Roleta...' : 'Sorteando...'
+                  ) : (
+                    lotteryTab === 'starters' ? (
+                      activeSelectedTrainer !== 'all' ? `Girar Inicial! (${activeSelectedTrainer})` : 'Girar Inicial!'
+                    ) : `Girar! (${quantity})`
+                  )}
+                </span>
+              </Button>
+            )}
           </div>
         </div>
 
         {/* CONTROL PANEL COLUMN (Right) */}
-        <div className="lg:col-span-5 flex flex-col gap-4">
+        <div className="lg:col-span-5 lg:h-full min-h-0 flex flex-col gap-3">
 
           {/* 1. TRAINERS CARD */}
-          <div className="bg-cobble-900/85 backdrop-blur-md rounded-2xl border border-cobble-700/80 p-4 shadow-xl space-y-3">
+          <div className="shrink-0 bg-cobble-900/90 backdrop-blur-md rounded-2xl border border-white/10 p-3.5 shadow-[0_12px_32px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.05)] space-y-2">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-black text-white flex items-center gap-2">
+              <h2 className="text-xs font-black uppercase tracking-wider text-white flex items-center gap-2">
                 <Users className="w-4 h-4 text-yellow-400" />
                 Treinadores ({participants.length})
               </h2>
@@ -1159,7 +1345,7 @@ export default function Lottery() {
             </div>
 
             {draftOrder.length > 0 && (
-              <div className="bg-cobble-950/80 border border-yellow-500/35 px-3 py-2 rounded-xl flex items-center justify-between text-xs gap-2">
+              <div className="bg-cobble-950/80 border border-yellow-500/35 px-2.5 py-1.5 rounded-xl flex items-center justify-between text-xs gap-2">
                 <div className="flex items-center gap-1.5 text-yellow-300 font-bold truncate">
                   <Crown className="w-3.5 h-3.5 text-yellow-400 shrink-0" />
                   <span className="text-cobble-400 font-normal">Ordem:</span>
@@ -1189,11 +1375,11 @@ export default function Lottery() {
                     handleAddParticipant();
                   }
                 }}
-                className="flex-1 min-w-0 bg-cobble-950/80 border border-cobble-700 rounded-xl px-3.5 py-2 text-xs sm:text-sm text-white placeholder-cobble-400 outline-none focus:border-yellow-400 font-medium"
+                className="flex-1 min-w-0 bg-cobble-950/80 border border-cobble-700 rounded-xl px-3 py-1.5 text-xs sm:text-sm text-white placeholder-cobble-400 outline-none focus:border-yellow-400 font-medium"
               />
               <button
                 onClick={handleAddParticipant}
-                className="bg-yellow-400 hover:bg-yellow-300 text-slate-950 px-3.5 py-2 rounded-xl font-black text-xs border border-yellow-300 transition-colors flex items-center justify-center active:scale-95 cursor-pointer"
+                className="bg-yellow-400 hover:bg-yellow-300 text-slate-950 px-3 py-1.5 rounded-xl font-black text-xs border border-yellow-300 transition-colors flex items-center justify-center active:scale-95 cursor-pointer"
                 title="Adicionar treinador"
               >
                 <Plus className="w-4 h-4" />
@@ -1201,7 +1387,7 @@ export default function Lottery() {
             </div>
 
             {participants.length > 0 ? (
-              <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto pr-1 custom-scrollbar">
+              <div className="flex flex-wrap gap-1.5 max-h-16 overflow-y-auto pr-1 custom-scrollbar">
                 {participants.length > 1 && (
                   <button
                     onClick={() => setSelectedTrainer('all')}
@@ -1247,14 +1433,14 @@ export default function Lottery() {
                 })}
               </div>
             ) : (
-              <p className="text-xs text-cobble-400 italic">
-                Adicione amigos para associar os sorteios diretamente a eles.
+              <p className="text-[11px] text-cobble-400 italic truncate">
+                Opcional: adicione treinadores para associar os sorteios.
               </p>
             )}
           </div>
 
           {/* 2. MODE CONTROLS & FILTERS CARD */}
-          <div className="bg-cobble-900/85 backdrop-blur-md rounded-2xl border border-cobble-700/80 p-4 shadow-xl">
+          <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto custom-scrollbar bg-cobble-900/90 backdrop-blur-md rounded-2xl border border-white/10 p-4 shadow-[0_12px_32px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.05)]">
             {/* TAB CONTENT 1: CUSTOM LOTTERY */}
             {lotteryTab === 'custom' && (
               <div className="space-y-4">
@@ -1478,47 +1664,331 @@ export default function Lottery() {
 
             {/* TAB CONTENT 2: TYPE ROULETTE */}
             {lotteryTab === 'type' && (
-              <div className="space-y-3">
-                <p className="text-xs text-cobble-300 leading-relaxed">
-                  Gire a roleta para o destino escolher um Tipo elemental e sortear Pokémon desse tipo.
-                </p>
+              <div className="h-full flex flex-col justify-between gap-2.5">
+                <div className="space-y-2.5">
+                  {/* Header & Reset */}
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-black uppercase tracking-wider text-cobble-200 flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-yellow-400" />
+                      Configurar Sorteio por Tipo
+                    </h3>
+                    {hasCustomTypeConfig && (
+                      <button
+                        type="button"
+                        onClick={handleResetTypeConfig}
+                        className="text-xs font-bold text-red-400 hover:text-red-300 transition-colors cursor-pointer"
+                      >
+                        Resetar padrão
+                      </button>
+                    )}
+                  </div>
 
-                <div className="bg-cobble-950/70 border border-cobble-700/80 rounded-xl p-5 flex flex-col items-center justify-center min-h-[140px] text-center">
+                  {/* Tipo Sorteado na Roleta */}
                   {drawnType ? (
-                    <div className={cn('transform transition-all', isDrawingType ? 'scale-110 blur-[1px] opacity-70' : 'scale-125')}>
-                      <PokemonTypeBadge type={drawnType} />
-                      <p className="text-xs font-black uppercase text-yellow-400 mt-3 tracking-widest">
-                        {isDrawingType ? 'Girando...' : 'Tipo Escolhido!'}
-                      </p>
+                    <div
+                      className="rounded-xl px-3 py-2 border flex items-center justify-between gap-2 bg-cobble-950/90 shadow-inner"
+                      style={{ borderColor: `${getTypeVisualMeta(drawnType).color}88` }}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div
+                          className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border border-white/20 shadow"
+                          style={{ backgroundColor: getTypeVisualMeta(drawnType).color }}
+                        >
+                          <img
+                            src={getTypeIconUrl(drawnType)}
+                            alt={formatPokemonType(drawnType)}
+                            className="w-4 h-4 object-contain drop-shadow"
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <PokemonTypeBadge type={drawnType} />
+                          </div>
+                          <p className="text-[11px] text-cobble-400 mt-0.5 truncate">
+                            Contém {formatPokemonType(drawnType)} (1º ou 2º) • {typeQuantity} Pokémon
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={handleSpinTypeWheel}
+                          disabled={isDrawingType || isDrawing}
+                          className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-bold text-[11px] flex items-center gap-1 transition-colors cursor-pointer"
+                          title="Girar roleta novamente"
+                        >
+                          <RefreshCw className={cn('w-3 h-3', isDrawingType && 'animate-spin')} />
+                          Girar
+                        </button>
+                        {!isDrawingType && (
+                          <button
+                            type="button"
+                            onClick={() => setDrawnType(null)}
+                            className="p-1.5 rounded-lg bg-cobble-900 hover:bg-cobble-800 text-cobble-400 hover:text-white border border-cobble-700 transition-colors cursor-pointer"
+                            title="Limpar tipo sorteado"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
                   ) : (
-                    <div className="flex flex-col items-center">
-                      <Sparkles className="w-8 h-8 text-yellow-400 mb-2 animate-bounce" />
-                      <p className="text-xs font-bold text-cobble-300">Nenhum tipo sorteado ainda.</p>
-                      <p className="text-xs text-cobble-400 mt-1">Clique abaixo para girar a roleta elemental.</p>
+                    <div className="bg-cobble-950/70 border border-dashed border-cobble-700 rounded-xl px-3 py-2.5 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-cobble-200 truncate">
+                          Nenhum tipo sorteado ainda
+                        </p>
+                        <p className="text-[11px] text-cobble-400 truncate">
+                          Gire a roleta ao lado para sortear o elemento.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleSpinTypeWheel}
+                        disabled={isDrawingType || isDrawing}
+                        className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold text-[11px] shrink-0 cursor-pointer transition-colors"
+                      >
+                        Girar
+                      </button>
                     </div>
                   )}
+
+                  {/* Quantidade em Pílulas (padrão 6) */}
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-cobble-300 flex items-center gap-1.5">
+                        <Dices className="w-3.5 h-3.5 text-yellow-400" />
+                        Quantidade
+                      </span>
+                      <span className="text-[11px] text-cobble-400 font-semibold">
+                        {typeQuantity} Pokémon
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-6 gap-1.5">
+                      {[1, 2, 3, 4, 5, 6].map((num) => (
+                        <button
+                          key={num}
+                          type="button"
+                          onClick={() => setTypeQuantity(num)}
+                          className={cn(
+                            'py-1.5 rounded-xl text-sm font-black border transition-all cursor-pointer tabular-nums',
+                            typeQuantity === num
+                              ? 'bg-yellow-400 text-slate-950 border-yellow-300 shadow-md shadow-yellow-400/20'
+                              : 'bg-cobble-950/80 text-cobble-300 border-cobble-700 hover:border-cobble-500 hover:text-white'
+                          )}
+                        >
+                          {num}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Regra Principal: Sem tipos repetidos além do sorteado */}
+                  <div
+                    onClick={() => setTypeUniqueSecondaryTypes((v) => !v)}
+                    className={cn(
+                      'p-2.5 rounded-xl border flex items-center justify-between gap-2.5 cursor-pointer transition-all select-none',
+                      typeUniqueSecondaryTypes
+                        ? 'bg-emerald-950/55 border-emerald-500/60 text-emerald-100 shadow-sm'
+                        : 'bg-cobble-950/80 border-cobble-700 text-cobble-300 hover:border-cobble-600'
+                    )}
+                  >
+                    <div className="flex items-start gap-2 min-w-0">
+                      <ShieldCheck
+                        className={cn(
+                          'w-4 h-4 mt-0.5 shrink-0',
+                          typeUniqueSecondaryTypes ? 'text-emerald-400' : 'text-cobble-400'
+                        )}
+                      />
+                      <div className="min-w-0">
+                        <p className="text-xs font-black leading-tight">
+                          Não repetir tipos além do sorteado
+                        </p>
+                        <p className="text-[11px] text-cobble-300/85 leading-snug mt-0.5">
+                          {drawnType
+                            ? `Todos terão ${formatPokemonType(drawnType)} (1º ou 2º), sem repetir outros tipos.`
+                            : `Todos terão o tipo sorteado (1º ou 2º), sem repetir outros tipos.`}
+                        </p>
+                      </div>
+                    </div>
+                    <div
+                      className={cn(
+                        'w-9 h-5 rounded-full transition-colors relative flex items-center px-0.5 shrink-0',
+                        typeUniqueSecondaryTypes ? 'bg-emerald-500' : 'bg-cobble-700'
+                      )}
+                    >
+                      <motion.div
+                        className="w-4 h-4 rounded-full bg-white shadow-sm"
+                        animate={{ x: typeUniqueSecondaryTypes ? 16 : 0 }}
+                        transition={{ type: 'spring', stiffness: 500, damping: 30 }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Lendários & Iniciais (Sim / Não) */}
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="bg-cobble-950/80 border border-cobble-700/80 rounded-xl p-2 space-y-1.5">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-xs font-black text-white flex items-center gap-1">
+                          <Crown className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+                          Lendários
+                        </span>
+                        <span className="text-[10px] font-bold text-cobble-400">+ Míticos</span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setTypeAllowLegendary(true)}
+                          className={cn(
+                            'py-1 rounded-lg text-xs font-black border transition-all cursor-pointer',
+                            typeAllowLegendary
+                              ? 'bg-purple-500/25 text-purple-200 border-purple-400'
+                              : 'bg-cobble-900 text-cobble-400 border-cobble-700 hover:text-white'
+                          )}
+                        >
+                          Sim
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setTypeAllowLegendary(false)}
+                          className={cn(
+                            'py-1 rounded-lg text-xs font-black border transition-all cursor-pointer',
+                            !typeAllowLegendary
+                              ? 'bg-red-500/20 text-red-300 border-red-400/70'
+                              : 'bg-cobble-900 text-cobble-400 border-cobble-700 hover:text-white'
+                          )}
+                        >
+                          Não
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="bg-cobble-950/80 border border-cobble-700/80 rounded-xl p-2 space-y-1.5">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-xs font-black text-white flex items-center gap-1">
+                          <Sparkles className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                          Iniciais
+                        </span>
+                        <span className="text-[10px] font-bold text-cobble-400">+ Evoluções</span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setTypeAllowStarters(true)}
+                          className={cn(
+                            'py-1 rounded-lg text-xs font-black border transition-all cursor-pointer',
+                            typeAllowStarters
+                              ? 'bg-emerald-500/25 text-emerald-200 border-emerald-400'
+                              : 'bg-cobble-900 text-cobble-400 border-cobble-700 hover:text-white'
+                          )}
+                        >
+                          Sim
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setTypeAllowStarters(false)}
+                          className={cn(
+                            'py-1 rounded-lg text-xs font-black border transition-all cursor-pointer',
+                            !typeAllowStarters
+                              ? 'bg-red-500/20 text-red-300 border-red-400/70'
+                              : 'bg-cobble-900 text-cobble-400 border-cobble-700 hover:text-white'
+                          )}
+                        >
+                          Não
+                        </button>
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
-                <div className="flex flex-col gap-2">
-                  <Button
-                    onClick={handleDrawType}
-                    disabled={isDrawingType}
-                    className="w-full !bg-blue-600 hover:!bg-blue-500 text-white font-bold text-sm py-3 rounded-xl"
-                  >
-                    <RefreshCw className={cn('w-4 h-4 mr-2', isDrawingType && 'animate-spin')} />
-                    {isDrawingType ? 'Sorteando Tipo...' : drawnType ? 'Sortear Outro Tipo' : 'Girar Roleta de Tipo'}
-                  </Button>
+                {/* Gerações & Estágio + Evoluções repetidas (inline, sem modal) */}
+                <div className="space-y-2 pt-2 border-t border-cobble-800/80">
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-cobble-300">
+                        Gerações
+                      </span>
+                      <span className="text-[10px] font-semibold text-cobble-400">
+                        {typeAllowedGenerations.length === 0
+                          ? 'Todas (1–9)'
+                          : `Gen ${typeAllowedGenerations.join(', ')}`}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-10 gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setTypeAllowedGenerations([])}
+                        className={cn(
+                          'py-1 rounded-lg border text-[10px] font-black transition-all cursor-pointer',
+                          typeAllowedGenerations.length === 0
+                            ? 'bg-emerald-600/30 text-emerald-300 border-emerald-500'
+                            : 'bg-cobble-950 text-cobble-400 border-cobble-700 hover:text-white'
+                        )}
+                        title="Todas as gerações"
+                      >
+                        All
+                      </button>
+                      {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((genNum) => {
+                        const isSelected = typeAllowedGenerations.includes(genNum);
+                        return (
+                          <button
+                            key={genNum}
+                            type="button"
+                            onClick={() => handleToggleTypeGeneration(genNum)}
+                            className={cn(
+                              'py-1 rounded-lg border text-[10px] font-black transition-all cursor-pointer tabular-nums',
+                              isSelected
+                                ? 'bg-emerald-500/25 text-emerald-300 border-emerald-400'
+                                : 'bg-cobble-950 text-cobble-300 border-cobble-700 hover:text-white'
+                            )}
+                            title={`Geração ${genNum}`}
+                          >
+                            {genNum}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
 
-                  {drawnType && !isDrawingType && (
-                    <Button
-                      onClick={handleDrawFromRouletteType}
-                      disabled={isDrawing}
-                      className="w-full !bg-yellow-500 hover:!bg-yellow-400 !text-slate-950 font-black text-sm py-3 rounded-xl"
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setTypeUniqueEvolutions((v) => !v)}
+                      className={cn(
+                        'px-2.5 py-1.5 rounded-xl border flex items-center justify-between gap-1.5 text-left transition-all cursor-pointer',
+                        typeUniqueEvolutions
+                          ? 'bg-cobble-950/90 border-yellow-500/40 text-cobble-100'
+                          : 'bg-cobble-950/60 border-cobble-800 text-cobble-400 hover:border-cobble-700'
+                      )}
+                      title="Evita Pokémon da mesma linha evolutiva no mesmo sorteio"
                     >
-                      <Zap className="w-4 h-4 mr-2" /> Sortear Pokémon ({formatPokemonType(drawnType)})
-                    </Button>
-                  )}
+                      <span className="text-[11px] font-bold leading-tight truncate">
+                        Evitar evoluções iguais
+                      </span>
+                      <span
+                        className={cn(
+                          'px-1.5 py-0.5 rounded text-[10px] font-black shrink-0',
+                          typeUniqueEvolutions
+                            ? 'bg-yellow-400 text-slate-950'
+                            : 'bg-cobble-800 text-cobble-400'
+                        )}
+                      >
+                        {typeUniqueEvolutions ? 'ON' : 'OFF'}
+                      </span>
+                    </button>
+
+                    <select
+                      value={typeEvolution}
+                      onChange={(e) => setTypeEvolution(e.target.value as any)}
+                      className="w-full bg-cobble-950 border border-cobble-700 focus:border-yellow-400 px-2.5 py-1.5 text-white outline-none font-bold text-[11px] cursor-pointer rounded-xl"
+                      title="Estágio evolutivo permitido"
+                    >
+                      <option value="all">Estágio: Qualquer</option>
+                      <option value="base" className="text-green-400 font-bold">Estágio: Base (1)</option>
+                      <option value="evolved" className="text-blue-400 font-bold">Estágio: Evoluídos</option>
+                    </select>
+                  </div>
                 </div>
               </div>
             )}
@@ -2118,6 +2588,14 @@ export default function Lottery() {
 
               {/* SCROLLABLE CARDS BODY */}
               <div className="flex-1 overflow-y-auto p-4 md:p-6 custom-scrollbar">
+                {lastDrawConfig && results.length < lastDrawConfig.qty && (
+                  <div className="mb-4 px-3.5 py-2.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs font-bold flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                    <span>
+                      Apenas {results.length} de {lastDrawConfig.qty} Pokémon encontrados atendendo às regras de tipo único e filtros selecionados.
+                    </span>
+                  </div>
+                )}
                 <div className={cn(
                   "grid gap-3 md:gap-4 justify-center mx-auto",
                   results.length === 1 ? "grid-cols-1 max-w-xs" : 
