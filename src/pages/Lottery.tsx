@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useRef } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { 
   Dices, Filter, Settings2, Sparkles, RefreshCw, History as HistoryIcon, 
@@ -15,14 +15,16 @@ import { formatLotteryForDiscord, formatTypesDraftForDiscord, copyToClipboard } 
 import { generateLotteryCardImage, copyImageBlobToClipboard, downloadImageBlob } from '../utils/cardGenerator';
 
 import { Gachapon } from '../components/lottery/Gachapon';
-import { TypeWheel, type TypeWheelHandle } from '../components/lottery/TypeWheel';
+import { TypeDraftBoard } from '../components/lottery/TypeDraftBoard';
+import { TypeDraftModal } from '../components/lottery/TypeDraftModal';
 import { ConfettiOverlay } from '../components/lottery/ConfettiOverlay';
 import { CardReveal } from '../components/pokemon/CardReveal';
-import { PokemonTypeBadge, formatPokemonType } from '../components/pokemon/PokemonTypeBadge';
-import { ALL_POKEMON_TYPES, getTypeIconUrl, getTypeVisualMeta } from '../utils/typeMeta';
+import { formatPokemonType } from '../components/pokemon/PokemonTypeBadge';
+import { ALL_POKEMON_TYPES } from '../utils/typeMeta';
 import {
+  assignTypeToTrainer,
   getAvailableWheelTypes,
-  getNextPendingTypeTrainer,
+  getTypeDraftRoundInfo,
   getTypeSpinTargetTrainer,
 } from '../utils/typeDraft';
 import { StartersDraftBoard } from '../components/lottery/StartersDraftBoard';
@@ -141,23 +143,22 @@ export default function Lottery() {
   });
 
   // Tab 2: Type Roulette & Draft State
-  const typeWheelRef = useRef<TypeWheelHandle>(null);
-  const pendingTypeTrainerRef = useRef<string>('');
-  const explicitSpinTrainerRef = useRef<string>('');
-  const [drawnType, setDrawnType] = useState<string | null>(null);
-  const [lastTypeAssignment, setLastTypeAssignment] = useState<{ type: string; trainer: string } | null>(null);
-  const [isDrawingType, setIsDrawingType] = useState(false);
+  const [isTypeModalOpen, setIsTypeModalOpen] = useState(false);
+  const [typeModalInitialTrainer, setTypeModalInitialTrainer] = useState<string | null>(null);
   const [showTypeConfetti, setShowTypeConfetti] = useState(false);
   const [claimedTypes, setClaimedTypes] = useLocalStorage<Record<string, string>>('cobblemon-claimed-types', {});
+  const [claimedTypePokemons, setClaimedTypePokemons] = useLocalStorage<Record<string, Pokemon[]>>('cobblemon-claimed-type-pokemons', {});
   const [rolledTypes, setRolledTypes] = useLocalStorage<Record<string, boolean>>('cobblemon-rolled-types', {});
   const [copiedTypesDiscord, setCopiedTypesDiscord] = useState(false);
+  const [copiedTypesImage, setCopiedTypesImage] = useState(false);
+  const [isGeneratingTypesImage, setIsGeneratingTypesImage] = useState(false);
   const [typeWheelSound, setTypeWheelSound] = useLocalStorage<boolean>('cobblemon-wheel-sound', true);
-  const [typeQuantity, setTypeQuantity] = useLocalStorage<number>('cobblemon-type-lottery-quantity', 6);
+  const [typeQuantity, setTypeQuantity] = useLocalStorage<number>('cobblemon-type-lottery-quantity-v2', 3);
   const [typeUniqueSecondaryTypes, setTypeUniqueSecondaryTypes] = useLocalStorage<boolean>('cobblemon-type-unique-secondary', true);
   const [typeUniqueEvolutions, setTypeUniqueEvolutions] = useLocalStorage<boolean>('cobblemon-type-unique-evolutions', true);
   const [typeAllowedGenerations, setTypeAllowedGenerations] = useLocalStorage<number[]>('cobblemon-type-generations', []);
   const [typeAllowLegendary, setTypeAllowLegendary] = useLocalStorage<boolean>('cobblemon-type-allow-legendary', true);
-  const [typeAllowStarters, setTypeAllowStarters] = useLocalStorage<boolean>('cobblemon-type-allow-starters', true);
+  const [typeAllowStarters, setTypeAllowStarters] = useLocalStorage<boolean>('cobblemon-type-allow-starters-v2', false);
   const [typeEvolution, setTypeEvolution] = useLocalStorage<'all' | 'base' | 'evolved'>('cobblemon-type-evolution', 'all');
 
   // Draw & Results State
@@ -278,17 +279,22 @@ export default function Lottery() {
 
   const isEvolutionDisabled = ['legendary', 'mythical'].includes(filters.rarity || 'all');
   const hasCustomTypeConfig =
-    typeQuantity !== 6 ||
+    typeQuantity !== 3 ||
     !typeUniqueSecondaryTypes ||
     !typeUniqueEvolutions ||
     !typeAllowLegendary ||
-    !typeAllowStarters ||
+    typeAllowStarters ||
     typeAllowedGenerations.length > 0 ||
     typeEvolution !== 'all';
 
   const availableWheelTypes = useMemo(
     () => getAvailableWheelTypes(claimedTypes),
     [claimedTypes]
+  );
+
+  const typeDraftRoundInfo = useMemo(
+    () => getTypeDraftRoundInfo(orderedDraftParticipants, claimedTypes),
+    [orderedDraftParticipants, claimedTypes]
   );
 
   const typeSpinTargetTrainer = useMemo(
@@ -302,58 +308,30 @@ export default function Lottery() {
     [participants, activeSelectedTrainer, orderedDraftParticipants, claimedTypes]
   );
 
-  const activeTypeOwner = useMemo(() => {
-    if (!drawnType) return '';
-    if (drawnType in claimedTypes) return claimedTypes[drawnType];
-    if (lastTypeAssignment?.type === drawnType) return lastTypeAssignment.trainer;
-    return '';
-  }, [drawnType, claimedTypes, lastTypeAssignment]);
-
   // ==================== HANDLERS: TYPE ROULETTE ====================
-  const handleSpinTypeWheel = (targetTrainer?: string) => {
-    if (isDrawingType || isDrawing || availableWheelTypes.length === 0) return;
-    explicitSpinTrainerRef.current = targetTrainer || '';
-    typeWheelRef.current?.spin();
+  const handleOpenTypeModal = (trainer?: string) => {
+    if (isDrawing) return;
+    setTypeModalInitialTrainer(trainer || null);
+    setIsTypeModalOpen(true);
   };
 
-  const handleTypeWheelSpinStart = () => {
-    pendingTypeTrainerRef.current = explicitSpinTrainerRef.current || typeSpinTargetTrainer;
-    explicitSpinTrainerRef.current = '';
-    setIsDrawingType(true);
-    setErrorMsg(null);
-  };
-
-  const handleTypeWheelSpinComplete = (winnerType: string) => {
-    setIsDrawingType(false);
+  const handleTypeWheelSpinComplete = (winnerType: string, assignedTrainer: string) => {
     if (!winnerType) return;
-
-    const assignedTrainer = pendingTypeTrainerRef.current;
-    setDrawnType(winnerType);
-    setLastTypeAssignment({ type: winnerType, trainer: assignedTrainer });
-
     const nextClaimed = { ...claimedTypes, [winnerType]: assignedTrainer };
     setClaimedTypes(nextClaimed);
-
     setShowTypeConfetti(true);
     setTimeout(() => setShowTypeConfetti(false), 2600);
-
-    const nextPendingTrainer = getNextPendingTypeTrainer(orderedDraftParticipants, nextClaimed);
-    if (nextPendingTrainer) {
-      setSelectedTrainer(nextPendingTrainer);
-    } else if (participants.length > 1) {
-      setSelectedTrainer('all');
-    }
   };
 
-  const handleSelectDrawnType = (typeKey: string, owner?: string) => {
-    if (isDrawingType || isDrawing) return;
-    const resolvedOwner = owner ?? claimedTypes[typeKey] ?? '';
-    setDrawnType(typeKey);
-    setLastTypeAssignment({ type: typeKey, trainer: resolvedOwner });
+  const handleAssignTypeToTrainer = (typeKey: string, trainer: string) => {
+    if (isDrawing) return;
+    const nextClaimed = assignTypeToTrainer(claimedTypes, typeKey, trainer);
+    if (nextClaimed === claimedTypes) return;
+    setClaimedTypes(nextClaimed);
   };
 
   const handleUnlinkClaimedType = (typeKey: string) => {
-    if (isDrawingType) return;
+    if (isDrawing) return;
     const nextClaimed = { ...claimedTypes };
     delete nextClaimed[typeKey];
     setClaimedTypes(nextClaimed);
@@ -365,37 +343,222 @@ export default function Lottery() {
       return next;
     });
 
-    if (lastTypeAssignment?.type === typeKey) {
-      setLastTypeAssignment(null);
-    }
-    if (drawnType === typeKey) {
-      const remainingDrawn = Object.keys(nextClaimed);
-      const fallbackType = remainingDrawn.length > 0 ? remainingDrawn[remainingDrawn.length - 1] : null;
-      setDrawnType(fallbackType);
-      if (fallbackType) {
-        setLastTypeAssignment({ type: fallbackType, trainer: nextClaimed[fallbackType] || '' });
-      }
-    }
+    setClaimedTypePokemons((prev) => {
+      if (!(typeKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[typeKey];
+      return next;
+    });
   };
 
   const handleResetTypesDraft = () => {
-    if (isDrawingType) return;
+    if (isDrawing) return;
     setClaimedTypes({});
+    setClaimedTypePokemons({});
     setRolledTypes({});
-    setDrawnType(null);
-    setLastTypeAssignment(null);
     if (orderedDraftParticipants.length > 0) {
       setSelectedTrainer(orderedDraftParticipants[0]);
     }
   };
 
   const handleCopyTypesDiscord = async () => {
-    const text = formatTypesDraftForDiscord(claimedTypes);
+    const text = formatTypesDraftForDiscord(claimedTypes, claimedTypePokemons);
     const success = await copyToClipboard(text);
     if (success) {
       setCopiedTypesDiscord(true);
       setTimeout(() => setCopiedTypesDiscord(false), 2500);
     }
+  };
+
+  const handleCopyTypesImageDiscord = async () => {
+    if (isGeneratingTypesImage) return;
+    const allPokemons: Pokemon[] = [];
+    const allOwners: string[] = [];
+
+    if (orderedDraftParticipants.length > 0) {
+      orderedDraftParticipants.forEach((trainer) => {
+        Object.entries(claimedTypes)
+          .filter(([, owner]) => owner === trainer)
+          .forEach(([typeKey]) => {
+            const pokes = claimedTypePokemons[typeKey] || [];
+            pokes.forEach((p) => {
+              allPokemons.push(p);
+              allOwners.push(trainer);
+            });
+          });
+      });
+    } else {
+      Object.keys(claimedTypes).forEach((typeKey) => {
+        const pokes = claimedTypePokemons[typeKey] || [];
+        pokes.forEach((p) => {
+          allPokemons.push(p);
+          allOwners.push(claimedTypes[typeKey] || '');
+        });
+      });
+    }
+
+    if (allPokemons.length === 0) return;
+    setIsGeneratingTypesImage(true);
+    try {
+      const blob = await generateLotteryCardImage(allPokemons, allOwners);
+      const copied = await copyImageBlobToClipboard(blob);
+      if (copied) {
+        setCopiedTypesImage(true);
+        setTimeout(() => setCopiedTypesImage(false), 3000);
+      } else {
+        downloadImageBlob(blob, `draft-tipos-${Date.now()}.png`);
+        setCopiedTypesImage(true);
+        setTimeout(() => setCopiedTypesImage(false), 3000);
+      }
+    } catch (err) {
+      console.error('Erro ao gerar imagem do draft de tipos:', err);
+    } finally {
+      setIsGeneratingTypesImage(false);
+    }
+  };
+
+  const handleRerollSingleTypePokemon = async (typeKey: string, index: number) => {
+    if (rerollingIndex !== null || isDrawing) return;
+    const currentList = claimedTypePokemons[typeKey] || [];
+    const targetPokemon = currentList[index];
+    if (!targetPokemon) return;
+
+    setRerollingIndex(index);
+    setErrorMsg(null);
+    try {
+      const typeFilters: LotteryFilters = {
+        type1: typeKey,
+        type2: 'all',
+        generation: typeAllowedGenerations.length === 1 ? typeAllowedGenerations[0] : 0,
+        generations: typeAllowedGenerations,
+        rarity: 'all',
+        evolution: typeEvolution,
+        allowLegendary: typeAllowLegendary,
+        allowMythical: typeAllowLegendary,
+        allowStarters: typeAllowStarters,
+        uniqueTypes: typeUniqueSecondaryTypes,
+        uniqueEvolutions: typeUniqueEvolutions,
+      };
+
+      const trainerOwner = claimedTypes[typeKey] || '';
+      const otherTrainerTypes = trainerOwner
+        ? Object.entries(claimedTypes)
+            .filter(([t, owner]) => owner === trainerOwner && t !== typeKey)
+            .map(([t]) => t)
+        : [];
+      const otherTypePokemons = otherTrainerTypes.flatMap((t) => claimedTypePokemons[t] || []);
+
+      const otherPokemons = currentList.filter((_, i) => i !== index);
+      const excludeIds: number[] = [
+        targetPokemon.id,
+        ...otherPokemons.map((p) => p.id),
+        ...otherTypePokemons.map((p) => p.id),
+      ];
+      const excludeTypes: string[] = [];
+      const excludeEvolutionChainUrls: string[] = [];
+
+      if (typeUniqueSecondaryTypes) {
+        otherPokemons.forEach((p) => {
+          p.types.forEach((t) => {
+            if (!excludeTypes.includes(t.type.name)) {
+              excludeTypes.push(t.type.name);
+            }
+          });
+        });
+      }
+
+      if (typeUniqueEvolutions) {
+        for (const p of [...otherPokemons, ...otherTypePokemons]) {
+          try {
+            const familyIds = await getEvolutionFamilyIds(p.id);
+            familyIds.forEach((id) => {
+              if (!excludeIds.includes(id)) excludeIds.push(id);
+            });
+            const species = await pokeApi.getPokemonSpecies(p.id);
+            if (species.evolution_chain?.url && !excludeEvolutionChainUrls.includes(species.evolution_chain.url)) {
+              excludeEvolutionChainUrls.push(species.evolution_chain.url);
+            }
+          } catch {
+            // ignore optional evolution lookup failure
+          }
+        }
+      }
+
+      const newPokemon = await drawPokemon(
+        typeFilters,
+        typeAllowLegendary,
+        typeAllowLegendary,
+        excludeIds,
+        excludeTypes,
+        excludeEvolutionChainUrls
+      );
+
+      const nextList = [...currentList];
+      nextList[index] = newPokemon;
+      setClaimedTypePokemons((prev) => ({ ...prev, [typeKey]: nextList }));
+    } catch (err: any) {
+      console.error(err);
+      setErrorMsg(err.message || 'Erro ao re-sortear Pokémon.');
+    } finally {
+      setRerollingIndex(null);
+    }
+  };
+
+  const handleViewTypePokemons = (typeKey: string, trainer: string) => {
+    const pokes = claimedTypePokemons[typeKey] || [];
+    if (pokes.length === 0) return;
+
+    const owner = trainer || claimedTypes[typeKey] || '';
+    const typeFilters: LotteryFilters = {
+      type1: typeKey,
+      type2: 'all',
+      generation: typeAllowedGenerations.length === 1 ? typeAllowedGenerations[0] : 0,
+      generations: typeAllowedGenerations,
+      rarity: 'all',
+      evolution: typeEvolution,
+      allowLegendary: typeAllowLegendary,
+      allowMythical: typeAllowLegendary,
+      allowStarters: typeAllowStarters,
+      uniqueTypes: typeUniqueSecondaryTypes,
+      uniqueEvolutions: typeUniqueEvolutions,
+    };
+
+    setIsTypeModalOpen(false);
+    setResults(pokes);
+    setCurrentSessionParticipants(owner ? Array(pokes.length).fill(owner) : []);
+    setCurrentSessionFilters([`Tipo: ${formatPokemonType(typeKey)}`]);
+    setLastDrawConfig({ qty: pokes.length, filters: typeFilters, owner: owner || undefined });
+  };
+
+  const handleViewTrainerPokemons = (trainer: string) => {
+    const trainerTypes = Object.entries(claimedTypes)
+      .filter(([, owner]) => owner === trainer)
+      .map(([typeKey]) => typeKey);
+    const allPokemons = trainerTypes.flatMap((t) => claimedTypePokemons[t] || []);
+    if (allPokemons.length === 0) return;
+
+    setIsTypeModalOpen(false);
+    setResults(allPokemons);
+    setCurrentSessionParticipants(Array(allPokemons.length).fill(trainer));
+    setCurrentSessionFilters(
+      trainerTypes.map((t) => `Tipo: ${formatPokemonType(t)}`)
+    );
+    setLastDrawConfig(null);
+  };
+
+  const handleCopyTrainerDiscord = async (trainer: string): Promise<boolean> => {
+    const trainerTypes = Object.entries(claimedTypes)
+      .filter(([, owner]) => owner === trainer)
+      .map(([typeKey]) => typeKey);
+    const allPokemons = trainerTypes.flatMap((t) => claimedTypePokemons[t] || []);
+    if (allPokemons.length === 0) return false;
+
+    const text = formatLotteryForDiscord(
+      allPokemons,
+      Array(allPokemons.length).fill(trainer),
+      trainerTypes.map((t) => `Tipo: ${formatPokemonType(t)}`)
+    );
+    return copyToClipboard(text);
   };
 
   const handleToggleTypeGeneration = (genId: number) => {
@@ -405,19 +568,26 @@ export default function Lottery() {
   };
 
   const handleResetTypeConfig = () => {
-    setTypeQuantity(6);
+    setTypeQuantity(3);
     setTypeUniqueSecondaryTypes(true);
     setTypeUniqueEvolutions(true);
     setTypeAllowLegendary(true);
-    setTypeAllowStarters(true);
+    setTypeAllowStarters(false);
     setTypeAllowedGenerations([]);
     setTypeEvolution('all');
   };
 
   // ==================== CORE DRAW FUNCTION ====================
-  const handleDraw = async (overrideQty?: number, overrideFilters?: LotteryFilters, overrideOwner?: string) => {
+  const handleDraw = async (
+    overrideQty?: number,
+    overrideFilters?: LotteryFilters,
+    overrideOwner?: string,
+    options?: { suppressResultsModal?: boolean }
+  ): Promise<Pokemon[] | null> => {
     setIsDrawing(true);
-    setResults([]);
+    if (!options?.suppressResultsModal) {
+      setResults([]);
+    }
     setErrorMsg(null);
 
     const activeQty = overrideQty || quantity;
@@ -580,7 +750,9 @@ export default function Lottery() {
       setDrawingQueue(drawnPokemon);
       await new Promise(resolve => setTimeout(resolve, 300));
       
-      setResults(drawnPokemon);
+      if (!options?.suppressResultsModal) {
+        setResults(drawnPokemon);
+      }
       
       let gensLabel = '';
       if (selectedGens.length > 0) {
@@ -615,10 +787,12 @@ export default function Lottery() {
       };
       
       setHistory([newHistorySession, ...history]);
+      return drawnPokemon;
       
     } catch (error: any) {
       console.error(error);
       setErrorMsg(error.message || 'Erro ao realizar o sorteio. Combinação de filtros muito restrita ou impossível!');
+      return null;
     } finally {
       setIsDrawing(false);
       setDrawingQueue([]);
@@ -626,19 +800,17 @@ export default function Lottery() {
   };
 
   // Draw Pokemons of Drawn Type (or any previously drawn type)
-  const handleDrawFromRouletteType = (overrideType?: string, overrideOwner?: string) => {
-    const targetType = overrideType || drawnType;
+  const handleDrawFromRouletteType = async (
+    targetType: string,
+    overrideOwner?: string,
+    options?: { suppressResultsModal?: boolean }
+  ) => {
     if (!targetType) return;
 
     const resolvedOwner =
       overrideOwner !== undefined
         ? overrideOwner
-        : (targetType in claimedTypes ? claimedTypes[targetType] : activeTypeOwner);
-
-    if (overrideType && overrideType !== drawnType) {
-      setDrawnType(overrideType);
-      setLastTypeAssignment({ type: overrideType, trainer: resolvedOwner });
-    }
+        : (targetType in claimedTypes ? claimedTypes[targetType] : '');
 
     const typeFilters: LotteryFilters = {
       type1: targetType,
@@ -654,8 +826,145 @@ export default function Lottery() {
       uniqueEvolutions: typeUniqueEvolutions
     };
 
-    setRolledTypes((prev) => ({ ...prev, [targetType]: true }));
-    handleDraw(typeQuantity, typeFilters, resolvedOwner || undefined);
+    const drawn = await handleDraw(typeQuantity, typeFilters, resolvedOwner || undefined, options);
+    if (drawn && drawn.length > 0) {
+      setRolledTypes((prev) => ({ ...prev, [targetType]: true }));
+      setClaimedTypePokemons((prev) => ({ ...prev, [targetType]: drawn }));
+    }
+  };
+
+  // Draw all claimed types (e.g. 1st + 2nd type = 6 Pokemon) at once for a trainer
+  const handleDrawAllTypesForTrainer = async (
+    trainer: string,
+    options?: { suppressResultsModal?: boolean }
+  ) => {
+    if (!trainer || isDrawing) return;
+    const trainerTypes = Object.entries(claimedTypes)
+      .filter(([, owner]) => owner === trainer)
+      .map(([typeKey]) => typeKey);
+    if (trainerTypes.length === 0) return;
+
+    setIsDrawing(true);
+    if (!options?.suppressResultsModal) {
+      setResults([]);
+    }
+    setErrorMsg(null);
+
+    try {
+      const perTypeResults: Record<string, Pokemon[]> = {};
+      const allDrawn: Pokemon[] = [];
+      const excludeIds: number[] = [];
+      const excludeEvolutionChainUrls: string[] = [];
+
+      for (const typeKey of trainerTypes) {
+        const typeFilters: LotteryFilters = {
+          type1: typeKey,
+          type2: 'all',
+          generation: typeAllowedGenerations.length === 1 ? typeAllowedGenerations[0] : 0,
+          generations: typeAllowedGenerations,
+          rarity: 'all',
+          evolution: typeEvolution,
+          allowLegendary: typeAllowLegendary,
+          allowMythical: typeAllowLegendary,
+          allowStarters: typeAllowStarters,
+          uniqueTypes: typeUniqueSecondaryTypes,
+          uniqueEvolutions: typeUniqueEvolutions,
+        };
+
+        const typeDrawn: Pokemon[] = [];
+        const drawnSecondaryTypes: string[] = [];
+
+        for (let i = 0; i < typeQuantity; i++) {
+          try {
+            const p = await drawPokemon(
+              typeFilters,
+              typeAllowLegendary,
+              typeAllowLegendary,
+              excludeIds,
+              typeUniqueSecondaryTypes ? drawnSecondaryTypes : [],
+              excludeEvolutionChainUrls
+            );
+            typeDrawn.push(p);
+            allDrawn.push(p);
+            excludeIds.push(p.id);
+
+            if (typeUniqueEvolutions) {
+              try {
+                const [familyIds, species] = await Promise.all([
+                  getEvolutionFamilyIds(p.id),
+                  pokeApi.getPokemonSpecies(p.id),
+                ]);
+                familyIds.forEach((id) => {
+                  if (!excludeIds.includes(id)) excludeIds.push(id);
+                });
+                if (
+                  species.evolution_chain?.url &&
+                  !excludeEvolutionChainUrls.includes(species.evolution_chain.url)
+                ) {
+                  excludeEvolutionChainUrls.push(species.evolution_chain.url);
+                }
+              } catch {
+                // ignore optional evolution lookup failure
+              }
+            }
+
+            p.types.forEach((t) => {
+              if (!drawnSecondaryTypes.includes(t.type.name)) {
+                drawnSecondaryTypes.push(t.type.name);
+              }
+            });
+          } catch {
+            break;
+          }
+        }
+
+        if (typeDrawn.length > 0) {
+          perTypeResults[typeKey] = typeDrawn;
+        }
+      }
+
+      if (allDrawn.length === 0) {
+        throw new Error('Nenhum Pokémon encontrado para os tipos e filtros selecionados!');
+      }
+
+      setDrawingQueue(allDrawn);
+      await new Promise((resolve) => setTimeout(resolve, 250));
+
+      setClaimedTypePokemons((prev) => ({ ...prev, ...perTypeResults }));
+      setRolledTypes((prev) => {
+        const next = { ...prev };
+        Object.keys(perTypeResults).forEach((t) => {
+          next[t] = true;
+        });
+        return next;
+      });
+
+      const sessionFilters = trainerTypes.map((t) => `Tipo: ${formatPokemonType(t)}`);
+      const owners = Array(allDrawn.length).fill(trainer);
+      setCurrentSessionParticipants(owners);
+      setCurrentSessionFilters(sessionFilters);
+      setLastDrawConfig(null);
+
+      if (!options?.suppressResultsModal) {
+        setResults(allDrawn);
+      }
+
+      const newHistorySession: LotteryHistorySession = {
+        id: crypto.randomUUID(),
+        pokemons: allDrawn,
+        date: new Date().toISOString(),
+        quantityRequested: trainerTypes.length * typeQuantity,
+        filters: sessionFilters,
+        participants: owners,
+      };
+      setHistory([newHistorySession, ...history]);
+    } catch (error: any) {
+      console.error(error);
+      setErrorMsg(error.message || 'Erro ao sortear os Pokémon dos tipos do treinador.');
+    } finally {
+      setIsDrawing(false);
+      setDrawingQueue([]);
+    }
   };
 
   // ==================== HANDLERS: STARTERS DRAFT (27 STARTERS) ====================
@@ -927,11 +1236,7 @@ export default function Lottery() {
     } else if (lotteryTab === 'custom') {
       handleDraw();
     } else if (lotteryTab === 'type') {
-      if (drawnType && !isDrawingType) {
-        handleDrawFromRouletteType();
-      } else {
-        handleSpinTypeWheel();
-      }
+      handleOpenTypeModal(typeSpinTargetTrainer || undefined);
     }
   };
 
@@ -1057,6 +1362,11 @@ export default function Lottery() {
         const nextResults = [...results];
         nextResults[index] = newPokemon;
         setResults(nextResults);
+
+        if (lotteryTab === 'type' && activeFilters.type1 && activeFilters.type1 !== 'all') {
+          const typeKey = activeFilters.type1;
+          setClaimedTypePokemons((prev) => ({ ...prev, [typeKey]: nextResults }));
+        }
 
         setHistory(prev => {
           if (prev.length === 0) return prev;
@@ -1218,16 +1528,8 @@ export default function Lottery() {
       {/* Main Workspace: Stage (Left) + Controls (Right) */}
       <div className="lg:flex-1 lg:min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3.5 relative z-10 items-stretch">
 
-        {/* STAGE COLUMN: Gachapon Machine, Type Wheel OR Starters Draft Board */}
+        {/* STAGE COLUMN: Gachapon Machine, Type Draft Board OR Starters Draft Board */}
         <div className="lg:col-span-7 lg:h-full min-h-[440px] lg:min-h-0 flex flex-col items-center justify-between bg-gradient-to-b from-cobble-900/90 to-cobble-950/90 backdrop-blur-md rounded-3xl border border-white/10 p-4 sm:p-5 shadow-[0_20px_50px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.06)] relative overflow-hidden">
-          {lotteryTab === 'type' && drawnType && (
-            <div
-              className="absolute inset-0 pointer-events-none opacity-20 transition-all duration-500"
-              style={{
-                background: `radial-gradient(circle at 50% 45%, ${getTypeVisualMeta(drawnType).color}, transparent 68%)`,
-              }}
-            />
-          )}
           {/* Stage Top Status Pills */}
           <div className="w-full shrink-0 flex flex-wrap items-center justify-between gap-2 mb-2 relative z-10">
             <div className="flex flex-wrap items-center gap-2">
@@ -1245,27 +1547,11 @@ export default function Lottery() {
               ) : lotteryTab === 'type' ? (
                 <>
                   <span className="text-xs bg-emerald-500/15 text-emerald-300 px-3 py-1 rounded-full border border-emerald-500/35 font-bold">
-                    {availableWheelTypes.length}/{ALL_POKEMON_TYPES.length} na Roleta
+                    {availableWheelTypes.length}/{ALL_POKEMON_TYPES.length} disponíveis
                   </span>
                   <span className="text-xs bg-cobble-950/80 text-cobble-200 px-3 py-1 rounded-full border border-cobble-700 font-bold">
-                    {typeQuantity} Pokémon
+                    {typeQuantity} Pokémon / tipo
                   </span>
-                  {typeUniqueSecondaryTypes && (
-                    <span className="text-xs bg-emerald-500/15 text-emerald-300 px-3 py-1 rounded-full border border-emerald-500/35 font-bold">
-                      Tipos Secundários Únicos
-                    </span>
-                  )}
-                  {!typeAllowLegendary && (
-                    <span className="text-xs bg-red-500/15 text-red-300 px-3 py-1 rounded-full border border-red-500/35 font-bold">
-                      Sem Lendários
-                    </span>
-                  )}
-                  {!typeAllowStarters && (
-                    <span className="text-xs bg-red-500/15 text-red-300 px-3 py-1 rounded-full border border-red-500/35 font-bold">
-                      Sem Iniciais
-                    </span>
-                  )}
-                  {drawnType && <PokemonTypeBadge type={drawnType} />}
                 </>
               ) : (filters.uniqueTypes !== false) && (
                 <span className="text-xs bg-yellow-500/10 text-yellow-300 px-3 py-1 rounded-full border border-yellow-500/30 font-bold">
@@ -1276,7 +1562,9 @@ export default function Lottery() {
 
             {participants.length > 0 && (
               <div className="px-3 py-1 bg-cobble-950/80 border border-cobble-700 rounded-full flex items-center gap-1.5 text-xs font-bold">
-                <span className="text-cobble-400">Para:</span>
+                <span className="text-cobble-400">
+                  {lotteryTab === 'type' ? `Próx. (${typeDraftRoundInfo.currentRound}º):` : 'Para:'}
+                </span>
                 <span className="text-yellow-300 font-black">
                   {lotteryTab === 'type'
                     ? (typeSpinTargetTrainer ? `👑 ${typeSpinTargetTrainer}` : `👥 Todos (${participants.length})`)
@@ -1297,203 +1585,45 @@ export default function Lottery() {
                 className="w-full"
               />
             ) : lotteryTab === 'type' ? (
-              isDrawing && drawnType ? (
-                <div className="flex flex-col items-center justify-center text-center py-8 px-4 w-full max-w-md">
-                  <div className="relative w-36 h-36 flex items-center justify-center mb-4">
-                    <div
-                      className="absolute inset-0 rounded-full blur-2xl opacity-50 animate-pulse"
-                      style={{ backgroundColor: getTypeVisualMeta(drawnType).color }}
-                    />
-                    <motion.div
-                      animate={{ rotate: 360 }}
-                      transition={{ repeat: Infinity, duration: 2.2, ease: 'linear' }}
-                      className="absolute inset-2 rounded-full border-4 border-dashed border-yellow-400/75"
-                    />
-                    <div
-                      className="relative z-10 w-24 h-24 rounded-full border-4 border-yellow-300 shadow-2xl flex items-center justify-center"
-                      style={{ backgroundColor: getTypeVisualMeta(drawnType).color }}
-                    >
-                      <img
-                        src={getTypeIconUrl(drawnType)}
-                        alt={formatPokemonType(drawnType)}
-                        className="w-12 h-12 object-contain drop-shadow"
-                      />
-                    </div>
-                  </div>
-
-                  <PokemonTypeBadge type={drawnType} className="text-sm px-4 py-1" />
-                  <h3 className="mt-3 text-xl font-black text-white tracking-wide">
-                    Sorteando {typeQuantity} Pokémon ({formatPokemonType(drawnType)})...
-                  </h3>
-                  <p className="mt-1.5 text-xs text-cobble-300 font-medium">
-                    {typeUniqueSecondaryTypes
-                      ? `Garantindo nenhum tipo repetido além de ${formatPokemonType(drawnType)}`
-                      : `Buscando Pokémon do tipo ${formatPokemonType(drawnType)}`}
-                  </p>
-                  {drawingQueue.length > 0 && (
-                    <p className="mt-3 text-xs font-bold text-yellow-400 animate-pulse">
-                      Preparando {drawingQueue.length} Pokémon...
-                    </p>
-                  )}
-                </div>
-              ) : availableWheelTypes.length > 0 ? (
-                <div className="flex flex-col items-center justify-center w-full">
-                  <TypeWheel
-                    ref={typeWheelRef}
-                    types={availableWheelTypes}
-                    selectedType={drawnType}
-                    isSpinning={isDrawingType}
-                    onSpinStart={handleTypeWheelSpinStart}
-                    onSpinComplete={handleTypeWheelSpinComplete}
-                    soundEnabled={typeWheelSound}
-                    onToggleSound={() => setTypeWheelSound(!typeWheelSound)}
-                    disabled={isDrawing}
-                    size={340}
-                  />
-                  {!isDrawingType && drawnType && (
-                    <motion.div
-                      key={drawnType}
-                      initial={{ opacity: 0, y: 6, scale: 0.96 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      className="mt-2 px-3.5 py-1.5 rounded-xl bg-cobble-950/90 border border-yellow-500/50 text-xs font-bold text-yellow-200 flex items-center gap-2 shadow-lg max-w-full"
-                    >
-                      <span>{rolledTypes[drawnType] ? '✅' : '🎯'}</span>
-                      <PokemonTypeBadge type={drawnType} />
-                      <span className="truncate">
-                        {activeTypeOwner
-                          ? `Ativo para 👑 ${activeTypeOwner}`
-                          : 'Tipo ativo para sortear Pokémon'}
-                      </span>
-                    </motion.div>
-                  )}
-                </div>
-              ) : (
-                <div className="flex flex-col items-center justify-center text-center py-8 px-4 max-w-sm">
-                  <div className="w-16 h-16 rounded-2xl bg-yellow-500/15 border border-yellow-500/40 flex items-center justify-center mb-3">
-                    <Crown className="w-8 h-8 text-yellow-400" />
-                  </div>
-                  <h3 className="text-lg font-black text-white">
-                    Todos os 18 tipos já foram sorteados!
-                  </h3>
-                  <p className="text-xs text-cobble-400 mt-1 mb-4">
-                    Reinicie a roleta para colocar todos os 18 tipos de volta no sorteio.
-                  </p>
-                  <Button
-                    onClick={handleResetTypesDraft}
-                    size="sm"
-                    className="!bg-blue-600 hover:!bg-blue-500 text-white font-black text-xs px-4 py-2 rounded-xl"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
-                    Reiniciar Roleta (18 tipos)
-                  </Button>
-                </div>
-              )
+              <TypeDraftBoard
+                orderedParticipants={orderedDraftParticipants}
+                draftOrder={draftOrder}
+                claimedTypes={claimedTypes}
+                claimedTypePokemons={claimedTypePokemons}
+                rolledTypes={rolledTypes}
+                typeQuantity={typeQuantity}
+                currentRound={typeDraftRoundInfo.currentRound}
+                nextSpinTrainer={typeSpinTargetTrainer}
+                isBusy={isDrawing || isTypeModalOpen}
+                onOpenRoulette={(trainer) => handleOpenTypeModal(trainer)}
+                onDrawTypePokemon={(typeKey, trainer) =>
+                  handleDrawFromRouletteType(typeKey, trainer, { suppressResultsModal: false })
+                }
+                onDrawAllTrainerPokemons={(trainer) =>
+                  handleDrawAllTypesForTrainer(trainer, { suppressResultsModal: false })
+                }
+                onViewTrainerPokemons={handleViewTrainerPokemons}
+                onViewTypePokemons={handleViewTypePokemons}
+                onCopyTrainerDiscord={handleCopyTrainerDiscord}
+                onUnlinkType={handleUnlinkClaimedType}
+                onCopyDiscord={handleCopyTypesDiscord}
+                copiedDiscord={copiedTypesDiscord}
+                onCopyImageDiscord={handleCopyTypesImageDiscord}
+                copiedImageDiscord={copiedTypesImage}
+                isGeneratingImage={isGeneratingTypesImage}
+                onResetDraft={handleResetTypesDraft}
+              />
             ) : (
               <Gachapon isDrawing={isDrawing} queue={drawingQueue} />
             )}
           </div>
 
-          {/* Primary Spin CTA */}
-          <div className="w-full max-w-lg pt-2 shrink-0 relative z-10">
-            {lotteryTab === 'type' ? (
-              drawnType && !isDrawingType ? (
-                <div className="flex flex-col sm:flex-row gap-2 w-full">
-                  <Button
-                    onClick={() => handleDrawFromRouletteType()}
-                    disabled={isDrawing}
-                    size="sm"
-                    className="flex-1 py-2.5 px-4 text-sm font-black shadow-xl transition-all rounded-xl active:scale-95 cursor-pointer whitespace-nowrap !bg-gradient-to-r !from-yellow-400 !to-yellow-500 hover:!from-yellow-300 hover:!to-yellow-400 !text-slate-950 !border-yellow-600 shadow-yellow-500/20"
-                  >
-                    {isDrawing ? (
-                      <motion.div
-                        animate={{ rotate: 360 }}
-                        transition={{ repeat: Infinity, duration: 1, ease: 'linear' }}
-                        className="mr-2 shrink-0"
-                      >
-                        <Dices className="w-4 h-4" />
-                      </motion.div>
-                    ) : (
-                      <Zap className="mr-1.5 w-4 h-4 shrink-0" />
-                    )}
-                    <span className="truncate">
-                      {isDrawing
-                        ? 'Sorteando...'
-                        : activeTypeOwner
-                          ? `Sortear ${typeQuantity} • ${formatPokemonType(drawnType)} (${activeTypeOwner})`
-                          : `Sortear ${typeQuantity} • ${formatPokemonType(drawnType)}`}
-                    </span>
-                  </Button>
-
-                  {availableWheelTypes.length > 0 ? (
-                    <Button
-                      onClick={() => handleSpinTypeWheel()}
-                      disabled={isDrawing || isDrawingType}
-                      variant="secondary"
-                      size="sm"
-                      className="py-2.5 px-4 text-xs sm:text-sm font-black rounded-xl border-cobble-600 hover:border-yellow-400 cursor-pointer shrink-0 whitespace-nowrap"
-                      title="Girar a roleta para sortear outro tipo"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5 mr-1.5 shrink-0" />
-                      <span>
-                        {typeSpinTargetTrainer
-                          ? `Outro Tipo (${typeSpinTargetTrainer})`
-                          : 'Outro Tipo'}
-                      </span>
-                    </Button>
-                  ) : (
-                    <Button
-                      onClick={handleResetTypesDraft}
-                      disabled={isDrawing || isDrawingType}
-                      variant="secondary"
-                      size="sm"
-                      className="py-2.5 px-4 text-xs sm:text-sm font-black rounded-xl border-cobble-600 hover:border-yellow-400 cursor-pointer shrink-0 whitespace-nowrap"
-                      title="Reiniciar todos os 18 tipos na roleta"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5 mr-1.5 shrink-0" />
-                      <span>Reiniciar Roleta</span>
-                    </Button>
-                  )}
-                </div>
-              ) : availableWheelTypes.length > 0 ? (
-                <Button
-                  onClick={() => handleSpinTypeWheel()}
-                  disabled={isDrawing || isDrawingType}
-                  size="sm"
-                  className="w-full py-3 px-5 text-sm sm:text-base font-black shadow-xl transition-all rounded-xl active:scale-95 cursor-pointer whitespace-nowrap !bg-blue-600 hover:!bg-blue-500 !border-blue-800 text-white"
-                >
-                  {isDrawingType ? (
-                    <motion.div
-                      animate={{ rotate: 360 }}
-                      transition={{ repeat: Infinity, duration: 1, ease: 'linear' }}
-                      className="mr-2 shrink-0"
-                    >
-                      <Dices className="w-5 h-5" />
-                    </motion.div>
-                  ) : (
-                    <Sparkles className="mr-2 w-4 h-4 shrink-0" />
-                  )}
-                  <span className="truncate">
-                    {isDrawingType
-                      ? 'Girando Roleta...'
-                      : typeSpinTargetTrainer
-                        ? `Girar Roleta de Tipo! (${typeSpinTargetTrainer})`
-                        : 'Girar Roleta de Tipo!'}
-                  </span>
-                </Button>
-              ) : (
-                <Button
-                  onClick={handleResetTypesDraft}
-                  size="sm"
-                  className="w-full py-3 px-5 text-sm sm:text-base font-black shadow-xl transition-all rounded-xl active:scale-95 cursor-pointer whitespace-nowrap !bg-blue-600 hover:!bg-blue-500 !border-blue-800 text-white"
-                >
-                  <RefreshCw className="mr-2 w-4 h-4 shrink-0" />
-                  <span>Reiniciar Roleta de Tipos</span>
-                </Button>
-              )
-            ) : (
+          {/* Primary Spin CTA (for Custom & Starters; Type Draft Board renders its own CTA) */}
+          {lotteryTab !== 'type' && (
+            <div className="w-full max-w-lg pt-2 shrink-0 relative z-10">
               <Button
                 onClick={handleMasterSpin}
-                disabled={isDrawing || isDrawingType || isSpinningStarter || (lotteryTab === 'starters' && 27 - Object.keys(claimedStarters).length === 0)}
+                disabled={isDrawing || isSpinningStarter || (lotteryTab === 'starters' && 27 - Object.keys(claimedStarters).length === 0)}
                 size="sm"
                 className={cn(
                   'w-full py-3 px-5 text-sm sm:text-base font-black shadow-xl transition-all rounded-xl active:scale-95 cursor-pointer whitespace-nowrap',
@@ -1502,7 +1632,7 @@ export default function Lottery() {
                     : '!bg-gradient-to-r !from-yellow-400 !to-yellow-500 hover:!from-yellow-300 hover:!to-yellow-400 !text-slate-950 !border-yellow-600 shadow-yellow-500/20'
                 )}
               >
-                {isDrawing || isDrawingType || isSpinningStarter ? (
+                {isDrawing || isSpinningStarter ? (
                   <motion.div
                     animate={{ rotate: 360 }}
                     transition={{ repeat: Infinity, duration: 1, ease: 'linear' }}
@@ -1523,8 +1653,8 @@ export default function Lottery() {
                   )}
                 </span>
               </Button>
-            )}
-          </div>
+            </div>
+          )}
         </div>
 
         {/* CONTROL PANEL COLUMN (Right) */}
@@ -1866,274 +1996,31 @@ export default function Lottery() {
               </div>
             )}
 
-            {/* TAB CONTENT 2: TYPE ROULETTE */}
+            {/* TAB CONTENT 2: TYPE ROULETTE CONFIGURATIONS */}
             {lotteryTab === 'type' && (
-              <div className="space-y-3">
-                {/* Header & Actions */}
-                <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="space-y-3.5">
+                <div className="flex items-center justify-between gap-2">
                   <h3 className="text-xs font-black uppercase tracking-wider text-cobble-200 flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-yellow-400" />
-                    Roleta de Tipos ({availableWheelTypes.length}/18)
+                    <Settings2 className="w-3.5 h-3.5 text-yellow-400" />
+                    Configurar Sorteio por Tipo
                   </h3>
-                  <div className="flex items-center gap-2">
-                    {Object.keys(claimedTypes).length > 0 && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={handleCopyTypesDiscord}
-                          className="text-xs font-bold text-[#8ea1e1] hover:text-white transition-colors cursor-pointer"
-                          title="Copiar tipos sorteados para o Discord"
-                        >
-                          {copiedTypesDiscord ? 'Copiado!' : 'Discord'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleResetTypesDraft}
-                          disabled={isDrawingType}
-                          className="text-xs font-bold text-amber-400 hover:text-amber-300 transition-colors cursor-pointer flex items-center gap-1 disabled:opacity-40"
-                          title="Devolver todos os 18 tipos para a roleta"
-                        >
-                          <RefreshCw className="w-3 h-3" />
-                          Reiniciar roleta
-                        </button>
-                      </>
-                    )}
-                    {hasCustomTypeConfig && (
-                      <button
-                        type="button"
-                        onClick={handleResetTypeConfig}
-                        className="text-xs font-bold text-red-400 hover:text-red-300 transition-colors cursor-pointer"
-                      >
-                        Resetar filtros
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Tipos Sorteados (Clique em qualquer um para sortear Pokémon) */}
-                {orderedDraftParticipants.length > 0 ? (
-                  <div className="bg-cobble-950/60 p-2.5 rounded-xl border border-cobble-700/80 space-y-2">
-                    <div className="text-[11px] font-bold text-slate-300 flex items-center justify-between gap-2">
-                      <span className="flex items-center gap-1.5 truncate">
-                        <span>Tipos por Treinador</span>
-                        {draftOrder.length > 0 && (
-                          <span className="text-[10px] bg-yellow-500/20 text-yellow-300 border border-yellow-500/40 px-1.5 py-0.5 rounded font-bold shrink-0">
-                            Ordem da Roleta
-                          </span>
-                        )}
-                      </span>
-                      <span className="text-[11px] text-cobble-400 shrink-0">
-                        {participants.filter((p) => Object.values(claimedTypes).includes(p)).length}/{participants.length}
-                      </span>
-                    </div>
-
-                    <div className="max-h-44 overflow-y-auto space-y-1.5 pr-1 custom-scrollbar">
-                      {orderedDraftParticipants.map((name) => {
-                        const trainerTypes = Object.entries(claimedTypes)
-                          .filter(([, owner]) => owner === name)
-                          .map(([typeKey]) => typeKey);
-                        const isNextSpinTarget = typeSpinTargetTrainer === name;
-                        const hasActiveType = trainerTypes.some((t) => t === drawnType);
-                        const draftIndex = draftOrder.indexOf(name);
-                        const orderLabel = draftIndex !== -1 ? `${draftIndex + 1}º` : '—';
-
-                        return (
-                          <div
-                            key={name}
-                            onClick={() => {
-                              if (trainerTypes.length > 0) {
-                                handleSelectDrawnType(trainerTypes[0], name);
-                              } else {
-                                setSelectedTrainer(name);
-                              }
-                            }}
-                            className={cn(
-                              'px-2.5 py-2 rounded-xl border flex items-center justify-between gap-2 text-xs cursor-pointer transition-all',
-                              hasActiveType
-                                ? 'border-yellow-400 bg-yellow-500/15 shadow-sm'
-                                : isNextSpinTarget
-                                ? 'border-blue-400/70 bg-blue-500/10'
-                                : 'border-cobble-700/80 bg-cobble-900/60 hover:border-cobble-500'
-                            )}
-                          >
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <span className="text-[11px] font-black w-5 shrink-0 text-yellow-400 font-mono text-center">
-                                {orderLabel}
-                              </span>
-                              <span className="font-bold flex items-center gap-1 text-slate-200 truncate">
-                                <span>👑</span>
-                                <span className="truncate">{name}</span>
-                              </span>
-                              {isNextSpinTarget && trainerTypes.length === 0 && (
-                                <span className="text-[9px] bg-blue-500/25 text-blue-200 border border-blue-400/50 font-black px-1.5 py-0.5 rounded shrink-0">
-                                  Próx.
-                                </span>
-                              )}
-                            </div>
-
-                            {trainerTypes.length > 0 ? (
-                              <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
-                                {trainerTypes.map((typeKey) => {
-                                  const isSelected = drawnType === typeKey;
-                                  const alreadyRolled = Boolean(rolledTypes[typeKey]);
-                                  return (
-                                    <div
-                                      key={typeKey}
-                                      className={cn(
-                                        'inline-flex items-center gap-1 rounded-lg p-0.5 border transition-all',
-                                        isSelected
-                                          ? 'bg-yellow-400/20 border-yellow-400 shadow'
-                                          : 'bg-cobble-950/90 border-cobble-700 hover:border-cobble-500'
-                                      )}
-                                    >
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          handleSelectDrawnType(typeKey, name);
-                                        }}
-                                        className="flex items-center gap-1 cursor-pointer pl-0.5"
-                                        title={`Selecionar ${formatPokemonType(typeKey)} (${name})`}
-                                      >
-                                        <PokemonTypeBadge type={typeKey} className="!text-[10px] !px-1.5 !py-0" />
-                                        {alreadyRolled && (
-                                          <Check className="w-3 h-3 text-emerald-400 shrink-0" />
-                                        )}
-                                      </button>
-
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          handleDrawFromRouletteType(typeKey, name);
-                                        }}
-                                        disabled={isDrawing || isDrawingType}
-                                        className="px-1.5 py-0.5 rounded bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-black text-[10px] flex items-center gap-0.5 transition-colors cursor-pointer disabled:opacity-40"
-                                        title={`Sortear ${typeQuantity} Pokémon de ${formatPokemonType(typeKey)} para ${name}`}
-                                      >
-                                        <Dices className="w-3 h-3" />
-                                      </button>
-
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          handleUnlinkClaimedType(typeKey);
-                                        }}
-                                        disabled={isDrawingType}
-                                        className="p-0.5 text-cobble-400 hover:text-red-400 transition-colors cursor-pointer disabled:opacity-40"
-                                        title={`Devolver ${formatPokemonType(typeKey)} para a roleta`}
-                                      >
-                                        <X className="w-3 h-3" />
-                                      </button>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setSelectedTrainer(name);
-                                  handleSpinTypeWheel(name);
-                                }}
-                                disabled={isDrawing || isDrawingType || availableWheelTypes.length === 0}
-                                className="px-2 py-1 rounded-lg bg-blue-600/80 hover:bg-blue-500 text-white font-black text-[10px] flex items-center gap-1 transition-colors cursor-pointer shrink-0 disabled:opacity-40"
-                                title={`Girar a roleta de tipo para ${name}`}
-                              >
-                                <Sparkles className="w-3 h-3" />
-                                Girar
-                              </button>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ) : Object.keys(claimedTypes).length > 0 ? (
-                  <div className="bg-cobble-950/60 p-2.5 rounded-xl border border-cobble-700/80 space-y-2">
-                    <div className="text-[11px] font-bold text-cobble-200 flex items-center justify-between">
-                      <span>Tipos Sorteados ({Object.keys(claimedTypes).length})</span>
-                      <span className="text-[10px] text-cobble-400">Clique no tipo ou em 🎲</span>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto pr-1 custom-scrollbar">
-                      {Object.keys(claimedTypes).map((typeKey) => {
-                        const isSelected = drawnType === typeKey;
-                        const alreadyRolled = Boolean(rolledTypes[typeKey]);
-                        return (
-                          <div
-                            key={typeKey}
-                            className={cn(
-                              'inline-flex items-center gap-1 rounded-xl p-1 border transition-all',
-                              isSelected
-                                ? 'bg-yellow-400/20 border-yellow-400 shadow'
-                                : 'bg-cobble-900 border-cobble-700 hover:border-cobble-500'
-                            )}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => handleSelectDrawnType(typeKey, '')}
-                              className="flex items-center gap-1 cursor-pointer"
-                              title={`Selecionar ${formatPokemonType(typeKey)}`}
-                            >
-                              <PokemonTypeBadge type={typeKey} className="!text-[10px] !px-1.5 !py-0" />
-                              {alreadyRolled && (
-                                <Check className="w-3 h-3 text-emerald-400 shrink-0" />
-                              )}
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => handleDrawFromRouletteType(typeKey, '')}
-                              disabled={isDrawing || isDrawingType}
-                              className="px-1.5 py-0.5 rounded bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-black text-[10px] flex items-center gap-0.5 transition-colors cursor-pointer disabled:opacity-40"
-                              title={`Sortear ${typeQuantity} Pokémon de ${formatPokemonType(typeKey)}`}
-                            >
-                              <Dices className="w-3 h-3" />
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => handleUnlinkClaimedType(typeKey)}
-                              disabled={isDrawingType}
-                              className="p-0.5 text-cobble-400 hover:text-red-400 transition-colors cursor-pointer disabled:opacity-40"
-                              title={`Devolver ${formatPokemonType(typeKey)} para a roleta`}
-                            >
-                              <X className="w-3 h-3" />
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ) : (
-                  <div className="bg-cobble-950/70 border border-dashed border-cobble-700 rounded-xl px-3 py-2.5 flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-cobble-200 truncate">
-                        Nenhum tipo sorteado ainda
-                      </p>
-                      <p className="text-[11px] text-cobble-400 truncate">
-                        Gire a roleta; cada tipo sorteado aparece aqui para você sortear Pokémon.
-                      </p>
-                    </div>
+                  {hasCustomTypeConfig && (
                     <button
                       type="button"
-                      onClick={() => handleSpinTypeWheel()}
-                      disabled={isDrawingType || isDrawing || availableWheelTypes.length === 0}
-                      className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold text-[11px] shrink-0 cursor-pointer transition-colors disabled:opacity-40"
+                      onClick={handleResetTypeConfig}
+                      className="text-xs font-bold text-red-400 hover:text-red-300 transition-colors cursor-pointer"
                     >
-                      Girar
+                      Resetar filtros
                     </button>
-                  </div>
-                )}
+                  )}
+                </div>
 
-                {/* Quantidade em Pílulas (padrão 6) */}
+                {/* Quantidade em Pílulas (padrão 3) */}
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
                     <span className="text-[11px] font-bold uppercase tracking-wider text-cobble-300 flex items-center gap-1.5">
                       <Dices className="w-3.5 h-3.5 text-yellow-400" />
-                      Quantidade de Pokémon
+                      Pokémon por Tipo
                     </span>
                     <span className="text-[11px] text-cobble-400 font-semibold">
                       {typeQuantity} Pokémon
@@ -2180,9 +2067,7 @@ export default function Lottery() {
                         Não repetir tipos além do sorteado
                       </p>
                       <p className="text-[11px] text-cobble-300/85 leading-snug mt-0.5">
-                        {drawnType
-                          ? `Todos terão ${formatPokemonType(drawnType)} (1º ou 2º), sem repetir outros tipos.`
-                          : `Todos terão o tipo sorteado (1º ou 2º), sem repetir outros tipos.`}
+                        Os {typeQuantity} Pokémon têm o tipo sorteado (1º ou 2º), sem repetir outros tipos.
                       </p>
                     </div>
                   </div>
@@ -3058,20 +2943,24 @@ export default function Lottery() {
                   </Button>
 
                   {/* 3. Re-spin */}
-                  <Button 
-                    onClick={() => { 
-                      setResults([]); 
-                      if (lastDrawConfig) {
-                        handleDraw(lastDrawConfig.qty, lastDrawConfig.filters, lastDrawConfig.owner);
-                      } else {
-                        handleDraw();
-                      }
-                    }} 
-                    size="sm" 
-                    className="font-bold border-2 !bg-blue-600 hover:!bg-blue-500 !border-blue-800 text-xs md:text-sm py-2 px-3 md:px-4"
-                  >
-                    <RefreshCw className="w-4 h-4 mr-1.5" /> Girar de Novo
-                  </Button>
+                  {(lotteryTab !== 'type' || lastDrawConfig) && (
+                    <Button 
+                      onClick={() => { 
+                        setResults([]); 
+                        if (lotteryTab === 'type' && lastDrawConfig?.filters?.type1 && lastDrawConfig.filters.type1 !== 'all') {
+                          handleDrawFromRouletteType(lastDrawConfig.filters.type1, lastDrawConfig.owner, { suppressResultsModal: false });
+                        } else if (lastDrawConfig) {
+                          handleDraw(lastDrawConfig.qty, lastDrawConfig.filters, lastDrawConfig.owner);
+                        } else {
+                          handleDraw();
+                        }
+                      }} 
+                      size="sm" 
+                      className="font-bold border-2 !bg-blue-600 hover:!bg-blue-500 !border-blue-800 text-xs md:text-sm py-2 px-3 md:px-4"
+                    >
+                      <RefreshCw className="w-4 h-4 mr-1.5" /> Girar de Novo
+                    </Button>
+                  )}
 
                   {/* 4. Close Modal */}
                   <Button 
@@ -3153,6 +3042,37 @@ export default function Lottery() {
           </div>
         )}
       </AnimatePresence>
+
+      {/* TYPE DRAFT ROULETTE MODAL */}
+      <TypeDraftModal
+        isOpen={isTypeModalOpen}
+        initialTrainer={typeModalInitialTrainer}
+        onClose={() => setIsTypeModalOpen(false)}
+        orderedParticipants={orderedDraftParticipants}
+        draftOrder={draftOrder}
+        availableWheelTypes={availableWheelTypes}
+        claimedTypes={claimedTypes}
+        claimedTypePokemons={claimedTypePokemons}
+        rolledTypes={rolledTypes}
+        typeQuantity={typeQuantity}
+        isDrawingPokemon={isDrawing}
+        rerollingIndex={rerollingIndex}
+        soundEnabled={typeWheelSound}
+        onToggleSound={() => setTypeWheelSound(!typeWheelSound)}
+        onSpinComplete={handleTypeWheelSpinComplete}
+        onAssignManualType={handleAssignTypeToTrainer}
+        onDrawPokemonsForType={(typeKey, trainer) =>
+          handleDrawFromRouletteType(typeKey, trainer, { suppressResultsModal: true })
+        }
+        onDrawAllTypesForTrainer={(trainer) =>
+          handleDrawAllTypesForTrainer(trainer, { suppressResultsModal: true })
+        }
+        onRerollSinglePokemon={handleRerollSingleTypePokemon}
+        onViewTypeInFullModal={handleViewTypePokemons}
+        onViewTrainerInFullModal={handleViewTrainerPokemons}
+        onUnlinkType={handleUnlinkClaimedType}
+        onResetDraft={handleResetTypesDraft}
+      />
 
       {/* TRAINER ORDER WHEEL MODAL (Spin The Wheel) */}
       <TrainerWheelModal

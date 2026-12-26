@@ -124,7 +124,8 @@ export function formatDraftOrderForDiscord(order: string[]): string {
 }
 
 export function formatTypesDraftForDiscord(
-  claimedTypes: Record<string, string>
+  claimedTypes: Record<string, string>,
+  claimedTypePokemons?: Record<string, Pokemon[]>
 ): string {
   const lines: string[] = [];
   lines.push('# 🎨 ` POKEGAMBA ` • DRAFT DE TIPOS ELEMENTAIS 🎲');
@@ -153,15 +154,21 @@ export function formatTypesDraftForDiscord(
     }
   });
 
+  const formatTypePokemonLine = (t: string) => {
+    const emoji = getTypeVisualMeta(t).emoji;
+    const base = `${emoji} **${formatPokemonType(t).toUpperCase()}**`;
+    const pokes = claimedTypePokemons?.[t];
+    if (!pokes || pokes.length === 0) return base;
+    const pokeNames = pokes
+      .map((p) => p.name.charAt(0).toUpperCase() + p.name.slice(1))
+      .join(', ');
+    return `${base} (${pokeNames})`;
+  };
+
   if (byTrainer.size > 0) {
     lines.push('### 👑 Tipos Conquistados pelos Treinadores:');
     byTrainer.forEach((typesList, trainer) => {
-      const formattedTypes = typesList
-        .map((t) => {
-          const emoji = getTypeVisualMeta(t).emoji;
-          return `${emoji} **${formatPokemonType(t).toUpperCase()}**`;
-        })
-        .join(' • ');
+      const formattedTypes = typesList.map(formatTypePokemonLine).join(' • ');
       lines.push(`• **${trainer}** ➔ ${formattedTypes}`);
     });
     lines.push('');
@@ -170,8 +177,7 @@ export function formatTypesDraftForDiscord(
   if (unassigned.length > 0) {
     lines.push('### 🎲 Tipos Sorteados (Sem Treinador):');
     unassigned.forEach((t) => {
-      const emoji = getTypeVisualMeta(t).emoji;
-      lines.push(`• ${emoji} **${formatPokemonType(t).toUpperCase()}**`);
+      lines.push(`• ${formatTypePokemonLine(t)}`);
     });
     lines.push('');
   }
