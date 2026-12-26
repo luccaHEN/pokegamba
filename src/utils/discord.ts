@@ -1,5 +1,6 @@
 import type { Pokemon } from '../types/pokemon';
 import { formatPokemonType } from '../components/pokemon/PokemonTypeBadge';
+import { ALL_POKEMON_TYPES, getTypeVisualMeta } from './typeMeta';
 
 const TYPE_EMOJIS: Record<string, string> = {
   normal: '⚪',
@@ -119,6 +120,64 @@ export function formatDraftOrderForDiscord(order: string[]): string {
   lines.push('');
   lines.push('━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
   lines.push('🌟 *Que venham os melhores iniciais para a jornada!*');
+  return lines.join('\n');
+}
+
+export function formatTypesDraftForDiscord(
+  claimedTypes: Record<string, string>
+): string {
+  const lines: string[] = [];
+  lines.push('# 🎨 ` POKEGAMBA ` • DRAFT DE TIPOS ELEMENTAIS 🎲');
+  lines.push('');
+
+  const claimedEntries = Object.entries(claimedTypes);
+  if (claimedEntries.length === 0) {
+    lines.push('_Nenhum tipo foi sorteado ainda._');
+    lines.push(`📊 **Roleta:** ${ALL_POKEMON_TYPES.length} tipos disponíveis.`);
+    return lines.join('\n');
+  }
+
+  // Group types by trainer (preserving assignment order)
+  const byTrainer = new Map<string, string[]>();
+  const unassigned: string[] = [];
+
+  claimedEntries.forEach(([typeKey, trainer]) => {
+    const cleanTrainer = trainer?.trim();
+    if (cleanTrainer) {
+      if (!byTrainer.has(cleanTrainer)) {
+        byTrainer.set(cleanTrainer, []);
+      }
+      byTrainer.get(cleanTrainer)!.push(typeKey);
+    } else {
+      unassigned.push(typeKey);
+    }
+  });
+
+  if (byTrainer.size > 0) {
+    lines.push('### 👑 Tipos Conquistados pelos Treinadores:');
+    byTrainer.forEach((typesList, trainer) => {
+      const formattedTypes = typesList
+        .map((t) => {
+          const emoji = getTypeVisualMeta(t).emoji;
+          return `${emoji} **${formatPokemonType(t).toUpperCase()}**`;
+        })
+        .join(' • ');
+      lines.push(`• **${trainer}** ➔ ${formattedTypes}`);
+    });
+    lines.push('');
+  }
+
+  if (unassigned.length > 0) {
+    lines.push('### 🎲 Tipos Sorteados (Sem Treinador):');
+    unassigned.forEach((t) => {
+      const emoji = getTypeVisualMeta(t).emoji;
+      lines.push(`• ${emoji} **${formatPokemonType(t).toUpperCase()}**`);
+    });
+    lines.push('');
+  }
+
+  const remainingCount = ALL_POKEMON_TYPES.filter((t) => !(t in claimedTypes)).length;
+  lines.push(`📊 **Restantes na Roleta:** \`${remainingCount}\` tipo(s) disponíveis.`);
   return lines.join('\n');
 }
 

@@ -137,11 +137,11 @@ export const TypeWheel = forwardRef<TypeWheelHandle, TypeWheelProps>(function Ty
   const isCurrentlySpinning = isSpinning || internalSpinning;
 
   const displayTypes = useMemo(() => {
-    return types && types.length > 0 ? types : [...ALL_POKEMON_TYPES];
+    return types !== undefined ? types : [...ALL_POKEMON_TYPES];
   }, [types]);
 
   const numSlices = displayTypes.length;
-  const sliceAngle = (2 * Math.PI) / numSlices;
+  const sliceAngle = numSlices > 0 ? (2 * Math.PI) / numSlices : 0;
 
   const drawWheel = useCallback(
     (currentRotation: number, needleTilt: number) => {
@@ -155,6 +155,10 @@ export const TypeWheel = forwardRef<TypeWheelHandle, TypeWheelProps>(function Ty
       const radius = Math.min(cx, cy) - 22;
 
       ctx.clearRect(0, 0, size, size);
+
+      if (numSlices === 0) {
+        return;
+      }
 
       ctx.save();
       ctx.translate(cx, cy);
@@ -175,9 +179,13 @@ export const TypeWheel = forwardRef<TypeWheelHandle, TypeWheelProps>(function Ty
         const isSelected = !isCurrentlySpinning && selectedType === typeKey;
 
         ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.arc(0, 0, radius, startAngle, endAngle);
-        ctx.closePath();
+        if (numSlices === 1) {
+          ctx.arc(0, 0, radius, 0, 2 * Math.PI);
+        } else {
+          ctx.moveTo(0, 0);
+          ctx.arc(0, 0, radius, startAngle, endAngle);
+          ctx.closePath();
+        }
 
         const gradient = ctx.createRadialGradient(0, 0, 26, 0, 0, radius);
         gradient.addColorStop(0, adjustHexColor(meta.color, 18));
@@ -244,18 +252,20 @@ export const TypeWheel = forwardRef<TypeWheelHandle, TypeWheelProps>(function Ty
       ctx.stroke();
 
       // Golden pegs at slice borders
-      for (let i = 0; i < numSlices; i++) {
-        const angle = i * sliceAngle;
-        const px = Math.cos(angle) * (radius - 1);
-        const py = Math.sin(angle) * (radius - 1);
+      if (numSlices > 1) {
+        for (let i = 0; i < numSlices; i++) {
+          const angle = i * sliceAngle;
+          const px = Math.cos(angle) * (radius - 1);
+          const py = Math.sin(angle) * (radius - 1);
 
-        ctx.beginPath();
-        ctx.arc(px, py, 3.5, 0, 2 * Math.PI);
-        ctx.fillStyle = '#fef08a';
-        ctx.fill();
-        ctx.strokeStyle = '#78350f';
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(px, py, 3.5, 0, 2 * Math.PI);
+          ctx.fillStyle = '#fef08a';
+          ctx.fill();
+          ctx.strokeStyle = '#78350f';
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+        }
       }
 
       ctx.restore();
@@ -366,6 +376,7 @@ export const TypeWheel = forwardRef<TypeWheelHandle, TypeWheelProps>(function Ty
 
   const getWinnerAtRotation = useCallback(
     (rot: number) => {
+      if (numSlices === 0) return '';
       const pointerAngle = 1.5 * Math.PI;
       const normalized =
         (((pointerAngle - (rot % (2 * Math.PI))) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
@@ -470,7 +481,9 @@ export const TypeWheel = forwardRef<TypeWheelHandle, TypeWheelProps>(function Ty
       <div className="w-full flex items-center justify-between mb-1.5 px-1 max-w-[360px]">
         <div className="flex items-center gap-1.5 text-xs font-bold text-cobble-300">
           <Sparkles className="w-3.5 h-3.5 text-yellow-400" />
-          <span>{displayTypes.length} Tipos Elementais</span>
+          <span>
+            {displayTypes.length} {displayTypes.length === 1 ? 'Tipo na Roleta' : 'Tipos na Roleta'}
+          </span>
         </div>
 
         {onToggleSound && (
@@ -524,7 +537,7 @@ export const TypeWheel = forwardRef<TypeWheelHandle, TypeWheelProps>(function Ty
           </div>
         ) : !isCurrentlySpinning && selectedType ? (
           <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-cobble-950/90 border border-yellow-500/50 text-xs font-bold text-yellow-300 shadow">
-            <span className="text-cobble-300">Tipo da vez:</span>
+            <span className="text-cobble-300">Último sorteado:</span>
             <PokemonTypeBadge type={selectedType} />
           </div>
         ) : (
