@@ -161,7 +161,7 @@ export default function Lottery() {
   const [typeAllowLegendary, setTypeAllowLegendary] = useLocalStorage<boolean>('cobblemon-type-allow-legendary', true);
   const [typeAllowStarters, setTypeAllowStarters] = useLocalStorage<boolean>('cobblemon-type-allow-starters-v2', false);
   const [typeEvolution, setTypeEvolution] = useLocalStorage<'all' | 'base' | 'evolved'>('cobblemon-type-evolution', 'all');
-  const [excludedTypeTrainers, setExcludedTypeTrainers] = useLocalStorage<string[]>('cobblemon-type-excluded-trainers', []);
+  const [selectedTypeTrainers, setSelectedTypeTrainers] = useLocalStorage<string[]>('cobblemon-type-selected-trainers', []);
 
   // Draw & Results State
   const [results, setResults] = useLocalStorage<Pokemon[]>('cobblemon-lottery-results', []);
@@ -187,7 +187,7 @@ export default function Lottery() {
     const removedName = participants[index];
     const nextList = participants.filter((_, i) => i !== index);
     setRawParticipants(nextList);
-    setExcludedTypeTrainers((prev) => prev.filter((name) => name !== removedName));
+    setSelectedTypeTrainers((prev) => prev.filter((name) => name !== removedName));
     if (selectedTrainer === removedName) {
       setSelectedTrainer(nextList.length > 0 ? nextList[0] : 'all');
     }
@@ -195,7 +195,7 @@ export default function Lottery() {
 
   const handleClearParticipants = () => {
     setRawParticipants([]);
-    setExcludedTypeTrainers([]);
+    setSelectedTypeTrainers([]);
     setSelectedTrainer('all');
   };
 
@@ -292,8 +292,8 @@ export default function Lottery() {
     typeEvolution !== 'all';
 
   const typeDraftParticipants = useMemo(
-    () => participants.filter((name) => !excludedTypeTrainers.includes(name)),
-    [participants, excludedTypeTrainers]
+    () => selectedTypeTrainers.filter((name) => participants.includes(name)),
+    [selectedTypeTrainers, participants]
   );
 
   const orderedTypeDraftParticipants = useMemo(() => {
@@ -327,13 +327,21 @@ export default function Lottery() {
 
   // ==================== HANDLERS: TYPE ROULETTE ====================
   const handleToggleTypeParticipant = (name: string) => {
-    setExcludedTypeTrainers((prev) =>
+    setSelectedTypeTrainers((prev) =>
       prev.includes(name) ? prev.filter((t) => t !== name) : [...prev, name]
     );
   };
 
-  const handleSelectAllTypeParticipants = () => {
-    setExcludedTypeTrainers([]);
+  const handleToggleAllTypeParticipants = () => {
+    if (typeDraftParticipants.length === participants.length) {
+      setSelectedTypeTrainers([]);
+    } else {
+      setSelectedTypeTrainers([...participants]);
+    }
+  };
+
+  const handleClearTypeParticipants = () => {
+    setSelectedTypeTrainers([]);
   };
 
   const handleQuickShuffleTypeOrder = (): string[] => {
@@ -1597,14 +1605,14 @@ export default function Lottery() {
               )}
             </div>
 
-            {participants.length > 0 && (
+            {(lotteryTab === 'type' ? orderedTypeDraftParticipants.length > 0 : participants.length > 0) && (
               <div className="px-3 py-1 bg-cobble-950/80 border border-cobble-700 rounded-full flex items-center gap-1.5 text-xs font-bold">
                 <span className="text-cobble-400">
                   {lotteryTab === 'type' ? `Próx. (${typeDraftRoundInfo.currentRound}º):` : 'Para:'}
                 </span>
                 <span className="text-yellow-300 font-black">
                   {lotteryTab === 'type'
-                    ? (typeSpinTargetTrainer ? `👑 ${typeSpinTargetTrainer}` : `👥 Todos (${participants.length})`)
+                    ? (typeSpinTargetTrainer ? `👑 ${typeSpinTargetTrainer}` : `👥 Todos (${orderedTypeDraftParticipants.length})`)
                     : (activeSelectedTrainer !== 'all' ? `👑 ${activeSelectedTrainer}` : `👥 Todos (${participants.length})`)}
                 </span>
               </div>
@@ -1759,50 +1767,93 @@ export default function Lottery() {
             </div>
 
             {participants.length > 0 ? (
-              <div className="flex flex-wrap gap-1.5 max-h-16 overflow-y-auto pr-1 custom-scrollbar">
-                {participants.length > 1 && (
-                  <button
-                    onClick={() => setSelectedTrainer('all')}
-                    className={cn(
-                      'inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition-all border cursor-pointer',
-                      activeSelectedTrainer === 'all'
-                        ? 'bg-yellow-400 text-slate-950 border-yellow-300 font-black'
-                        : 'bg-cobble-950/70 border-cobble-700 text-cobble-300 hover:text-white hover:border-cobble-500'
-                    )}
-                    title="Distribuir os Pokémon sorteados entre todos os treinadores"
-                  >
-                    <span>👥</span> Todos
-                  </button>
+              <div className="space-y-1.5">
+                {lotteryTab === 'type' && (
+                  <p className="text-[11px] text-emerald-300/90 font-semibold">
+                    Clique nos treinadores para adicioná-los ao sorteio de tipos:
+                  </p>
                 )}
-                {participants.map((name, i) => {
-                  const isSelected = activeSelectedTrainer === name;
-                  return (
-                    <div
-                      key={`${name}-${i}`}
-                      onClick={() => setSelectedTrainer(name)}
+                <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto pr-1 custom-scrollbar">
+                  {participants.length > 1 && (
+                    <button
+                      onClick={() =>
+                        lotteryTab === 'type'
+                          ? handleToggleAllTypeParticipants()
+                          : setSelectedTrainer('all')
+                      }
                       className={cn(
-                        'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold transition-all border cursor-pointer select-none',
-                        isSelected
-                          ? 'bg-yellow-500/20 border-yellow-400 text-yellow-300 font-black'
-                          : 'bg-cobble-950/70 border-cobble-700 text-cobble-200 hover:border-yellow-400/60 hover:text-yellow-200'
+                        'inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition-all border cursor-pointer',
+                        (lotteryTab === 'type'
+                          ? typeDraftParticipants.length === participants.length
+                          : activeSelectedTrainer === 'all')
+                          ? 'bg-yellow-400 text-slate-950 border-yellow-300 font-black'
+                          : 'bg-cobble-950/70 border-cobble-700 text-cobble-300 hover:text-white hover:border-cobble-500'
                       )}
-                      title={`Clique para sortear para ${name}`}
+                      title={
+                        lotteryTab === 'type'
+                          ? 'Adicionar ou remover todos os treinadores do sorteio de tipos'
+                          : 'Distribuir os Pokémon sorteados entre todos os treinadores'
+                      }
                     >
-                      <span className="text-[10px] text-yellow-500">{isSelected ? '👑' : `#${i + 1}`}</span>
-                      <span className="truncate max-w-[100px]">{name}</span>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleRemoveParticipant(i);
-                        }}
-                        className="text-cobble-400 hover:text-red-400 transition-colors cursor-pointer"
-                        title="Remover"
+                      <span>👥</span> Todos
+                    </button>
+                  )}
+                  {participants.map((name, i) => {
+                    const isSelectedInType = typeDraftParticipants.includes(name);
+                    const isSelected =
+                      lotteryTab === 'type' ? isSelectedInType : activeSelectedTrainer === name;
+                    return (
+                      <div
+                        key={`${name}-${i}`}
+                        onClick={() =>
+                          lotteryTab === 'type'
+                            ? handleToggleTypeParticipant(name)
+                            : setSelectedTrainer(name)
+                        }
+                        className={cn(
+                          'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold transition-all border cursor-pointer select-none',
+                          lotteryTab === 'type'
+                            ? isSelected
+                              ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200 font-black'
+                              : 'bg-cobble-950/70 border-cobble-700 text-cobble-300 hover:border-emerald-400/60 hover:text-emerald-200'
+                            : isSelected
+                              ? 'bg-yellow-500/20 border-yellow-400 text-yellow-300 font-black'
+                              : 'bg-cobble-950/70 border-cobble-700 text-cobble-200 hover:border-yellow-400/60 hover:text-yellow-200'
+                        )}
+                        title={
+                          lotteryTab === 'type'
+                            ? isSelected
+                              ? `Remover ${name} do sorteio de tipos`
+                              : `Adicionar ${name} ao sorteio de tipos`
+                            : `Clique para sortear para ${name}`
+                        }
                       >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  );
-                })}
+                        {lotteryTab === 'type' ? (
+                          isSelected ? (
+                            <Check className="w-3 h-3 text-emerald-400 shrink-0" />
+                          ) : (
+                            <Plus className="w-3 h-3 text-cobble-400 shrink-0" />
+                          )
+                        ) : (
+                          <span className="text-[10px] text-yellow-500">
+                            {isSelected ? '👑' : `#${i + 1}`}
+                          </span>
+                        )}
+                        <span className="truncate max-w-[100px]">{name}</span>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleRemoveParticipant(i);
+                          }}
+                          className="text-cobble-400 hover:text-red-400 transition-colors cursor-pointer"
+                          title="Remover da lista geral"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             ) : (
               <p className="text-[11px] text-cobble-400 italic truncate">
@@ -2053,84 +2104,67 @@ export default function Lottery() {
                   )}
                 </div>
 
-                {/* Participantes deste Sorteio + Ordem Rápida */}
-                {participants.length > 0 && (
-                  <div className="bg-cobble-950/70 border border-cobble-700/80 rounded-xl p-2.5 space-y-2">
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <span className="text-[11px] font-black uppercase tracking-wider text-cobble-300 flex items-center gap-1.5">
-                        <Users className="w-3.5 h-3.5 text-yellow-400" />
-                        <span>
-                          Jogadores no Sorteio ({typeDraftParticipants.length}/{participants.length})
-                        </span>
+                {/* Participantes Adicionados ao Sorteio + Ordem Rápida */}
+                <div className="bg-cobble-950/70 border border-cobble-700/80 rounded-xl p-2.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-[11px] font-black uppercase tracking-wider text-cobble-300 flex items-center gap-1.5">
+                      <Users className="w-3.5 h-3.5 text-yellow-400" />
+                      <span>
+                        Participantes ({orderedTypeDraftParticipants.length})
                       </span>
-                      <div className="flex items-center gap-1.5">
-                        {excludedTypeTrainers.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={handleSelectAllTypeParticipants}
-                            className="px-2 py-0.5 rounded-lg bg-cobble-800 hover:bg-cobble-700 border border-cobble-600 text-[10px] font-bold text-cobble-200 cursor-pointer"
-                          >
-                            Todos
-                          </button>
-                        )}
-                        {typeDraftParticipants.length >= 2 && (
-                          <button
-                            type="button"
-                            onClick={handleQuickShuffleTypeOrder}
-                            className="px-2 py-0.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 border border-amber-500/45 text-yellow-300 text-[10px] font-black flex items-center gap-1 cursor-pointer transition-colors"
-                            title="Sortear rapidamente a ordem dos jogadores selecionados"
-                          >
-                            <Shuffle className="w-3 h-3" />
-                            <span>Sortear Ordem</span>
-                          </button>
-                        )}
-                      </div>
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {orderedTypeDraftParticipants.length >= 2 && (
+                        <button
+                          type="button"
+                          onClick={handleQuickShuffleTypeOrder}
+                          className="px-2 py-0.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 border border-amber-500/45 text-yellow-300 text-[10px] font-black flex items-center gap-1 cursor-pointer transition-colors"
+                          title="Sortear rapidamente a ordem dos participantes selecionados"
+                        >
+                          <Shuffle className="w-3 h-3" />
+                          <span>Sortear Ordem</span>
+                        </button>
+                      )}
+                      {orderedTypeDraftParticipants.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleClearTypeParticipants}
+                          className="px-2 py-0.5 rounded-lg bg-cobble-800 hover:bg-red-500/20 border border-cobble-600 hover:border-red-500/40 text-[10px] font-bold text-cobble-300 hover:text-red-300 cursor-pointer"
+                        >
+                          Limpar
+                        </button>
+                      )}
                     </div>
+                  </div>
 
+                  {orderedTypeDraftParticipants.length > 0 ? (
                     <div className="flex flex-wrap gap-1.5">
-                      {participants.map((name) => {
-                        const isIncluded = !excludedTypeTrainers.includes(name);
-                        const orderPos = orderedTypeDraftParticipants.indexOf(name);
-                        return (
+                      {orderedTypeDraftParticipants.map((name, idx) => (
+                        <div
+                          key={name}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold border bg-emerald-500/20 border-emerald-400/70 text-emerald-100"
+                        >
+                          <span className="text-[10px] font-mono text-yellow-300">
+                            {idx + 1}º
+                          </span>
+                          <span>{name}</span>
                           <button
-                            key={name}
                             type="button"
                             onClick={() => handleToggleTypeParticipant(name)}
-                            className={cn(
-                              'inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer',
-                              isIncluded
-                                ? 'bg-emerald-500/20 border-emerald-400/70 text-emerald-100'
-                                : 'bg-cobble-900/60 border-cobble-800 text-cobble-500 hover:text-cobble-300 hover:border-cobble-600'
-                            )}
-                            title={
-                              isIncluded
-                                ? `Clique para remover ${name} deste sorteio`
-                                : `Clique para incluir ${name} neste sorteio`
-                            }
+                            className="text-emerald-300/70 hover:text-red-300 cursor-pointer"
+                            title={`Remover ${name} deste sorteio`}
                           >
-                            {isIncluded ? (
-                              <Check className="w-3 h-3 text-emerald-400 shrink-0" />
-                            ) : (
-                              <Plus className="w-3 h-3 shrink-0" />
-                            )}
-                            {isIncluded && orderPos !== -1 && (
-                              <span className="text-[10px] font-mono text-yellow-300">
-                                {orderPos + 1}º
-                              </span>
-                            )}
-                            <span className={cn(!isIncluded && 'line-through')}>{name}</span>
+                            <X className="w-3 h-3" />
                           </button>
-                        );
-                      })}
+                        </div>
+                      ))}
                     </div>
-
-                    {typeDraftParticipants.length === 0 && (
-                      <p className="text-[11px] text-amber-300/90 font-medium">
-                        Nenhum treinador selecionado — clique em um nome para incluir ou gire livremente.
-                      </p>
-                    )}
-                  </div>
-                )}
+                  ) : (
+                    <p className="text-[11px] text-cobble-400 leading-snug">
+                      Nenhum participante ainda. Clique nos treinadores na lista acima para adicioná-los a este sorteio.
+                    </p>
+                  )}
+                </div>
 
                 {/* Quantidade em Pílulas (padrão 3) */}
                 <div>

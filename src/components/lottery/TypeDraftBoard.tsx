@@ -466,10 +466,10 @@ export function TypeDraftBoard({
               <Sparkles className="w-7 h-7 text-yellow-400" />
             </div>
             <h4 className="text-base font-black text-white">
-              Configure os treinadores e regras ao lado
+              Selecione os participantes ao lado
             </h4>
             <p className="text-xs text-cobble-400 max-w-md mt-1.5 leading-relaxed">
-              Adicione os jogadores na direita, ajuste os filtros (3 Pokémon por tipo, lendários, iniciais, gerações) e abra a roleta abaixo para sortear os 2 tipos e os Pokémon de cada treinador.
+              Clique nos treinadores à direita para adicioná-los a este sorteio, ajuste os filtros e abra a roleta abaixo para sortear os 2 tipos e os Pokémon de cada participante.
             </p>
           </div>
         )}
