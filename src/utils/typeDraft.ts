@@ -167,3 +167,22 @@ export function getNextPendingPokemonTrainer(
   }
   return null;
 }
+
+/**
+ * Randomly shuffles the selected trainers (Fisher-Yates) while keeping any
+ * unselected trainers from existingOrder at the end so other modes keep their order.
+ */
+export function shuffleDraftOrder(
+  selectedTrainers: readonly string[],
+  existingOrder: readonly string[] = [],
+  rng: () => number = Math.random
+): string[] {
+  const uniqueSelected = Array.from(new Set(selectedTrainers.map((t) => t.trim()).filter(Boolean)));
+  const shuffled = [...uniqueSelected];
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
+  const rest = existingOrder.filter((name) => name && !uniqueSelected.includes(name));
+  return [...shuffled, ...rest];
+}

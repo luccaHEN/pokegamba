@@ -11,6 +11,7 @@ import {
   Grid2X2,
   Image as ImageIcon,
   RefreshCw,
+  Shuffle,
   Sparkles,
   X,
   Zap,
@@ -48,6 +49,7 @@ interface TypeDraftModalProps {
   onRerollSinglePokemon: (typeKey: string, index: number) => Promise<void>;
   onViewTypeInFullModal: (typeKey: string, trainer: string) => void;
   onViewTrainerInFullModal: (trainer: string) => void;
+  onQuickShuffleOrder: () => string[];
   onUnlinkType: (typeKey: string) => void;
   onResetDraft: () => void;
 }
@@ -85,6 +87,7 @@ export function TypeDraftModal({
   onRerollSinglePokemon,
   onViewTypeInFullModal,
   onViewTrainerInFullModal,
+  onQuickShuffleOrder,
   onUnlinkType,
   onResetDraft,
 }: TypeDraftModalProps) {
@@ -100,6 +103,7 @@ export function TypeDraftModal({
   const [copiedText, setCopiedText] = useState(false);
   const [copiedImage, setCopiedImage] = useState(false);
   const [isGeneratingImage, setIsGeneratingImage] = useState(false);
+  const [shuffledNotice, setShuffledNotice] = useState(false);
 
   const roundInfo = getTypeDraftRoundInfo(orderedParticipants, claimedTypes);
   const allTrainersHaveTwoTypes =
@@ -541,17 +545,40 @@ export function TypeDraftModal({
                 )}
 
                 <div className="bg-cobble-950/60 border border-cobble-800 rounded-2xl p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="text-xs font-black uppercase tracking-wider text-cobble-300">
                       Ordem dos Treinadores
                     </span>
-                    {orderedParticipants.length > 0 && (
-                      <span className="text-[11px] font-bold text-blue-300">
-                        {allTrainersHaveTwoTypes
-                          ? '2 tipos completos ✓'
-                          : `Rodada ${roundInfo.currentRound}/2 (${roundInfo.completedInRound}/${roundInfo.totalTrainers})`}
-                      </span>
-                    )}
+                    <div className="flex items-center gap-2">
+                      {orderedParticipants.length >= 2 && !allTrainersHaveTwoTypes && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isSpinningWheel) return;
+                            const nextOrder = onQuickShuffleOrder();
+                            const nextInfo = getTypeDraftRoundInfo(nextOrder, claimedTypes);
+                            if (nextInfo.nextTrainer) {
+                              setActiveTrainer(nextInfo.nextTrainer);
+                            }
+                            setShuffledNotice(true);
+                            setTimeout(() => setShuffledNotice(false), 1800);
+                          }}
+                          disabled={isSpinningWheel}
+                          className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 border border-amber-500/45 text-yellow-300 hover:text-white text-[11px] font-black flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-40"
+                          title="Sortear rapidamente a ordem dos treinadores"
+                        >
+                          <Shuffle className="w-3 h-3" />
+                          <span>{shuffledNotice ? 'Ordem Sorteada!' : 'Sortear Ordem'}</span>
+                        </button>
+                      )}
+                      {orderedParticipants.length > 0 && (
+                        <span className="text-[11px] font-bold text-blue-300">
+                          {allTrainersHaveTwoTypes
+                            ? '2 tipos completos ✓'
+                            : `Rodada ${roundInfo.currentRound}/2 (${roundInfo.completedInRound}/${roundInfo.totalTrainers})`}
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   {orderedParticipants.length > 0 ? (

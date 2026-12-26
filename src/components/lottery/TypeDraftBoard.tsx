@@ -7,6 +7,7 @@ import {
   Image as ImageIcon,
   RefreshCw,
   Share2,
+  Shuffle,
   Sparkles,
   X,
   Zap,
@@ -30,6 +31,7 @@ interface TypeDraftBoardProps {
   nextSpinTrainer: string;
   isBusy: boolean;
   onOpenRoulette: (trainer?: string) => void;
+  onQuickShuffleOrder: () => void;
   onDrawTypePokemon: (typeKey: string, trainer: string) => void;
   onDrawAllTrainerPokemons: (trainer: string) => void;
   onViewTrainerPokemons: (trainer: string) => void;
@@ -66,6 +68,7 @@ export function TypeDraftBoard({
   nextSpinTrainer,
   isBusy,
   onOpenRoulette,
+  onQuickShuffleOrder,
   onDrawTypePokemon,
   onDrawAllTrainerPokemons,
   onViewTrainerPokemons,
@@ -111,45 +114,64 @@ export function TypeDraftBoard({
   return (
     <div className="w-full flex-1 min-h-0 flex flex-col gap-2.5">
       {/* Compact Board Toolbar */}
-      {claimedCount > 0 && (
+      {(claimedCount > 0 || orderedParticipants.length >= 2) && (
         <div className="flex items-center justify-between gap-2 flex-wrap shrink-0 pb-1 border-b border-cobble-800/80">
           <span className="text-xs font-bold text-cobble-300">
-            {claimedCount} tipo(s) sorteado(s) • {availableCount} restante(s)
+            {claimedCount > 0
+              ? `${claimedCount} tipo(s) sorteado(s) • ${availableCount} restante(s)`
+              : `${orderedParticipants.length} treinador(es) na ordem do draft`}
           </span>
           <div className="flex items-center gap-1.5 flex-wrap">
-            <button
-              type="button"
-              onClick={onCopyDiscord}
-              className="px-2.5 py-1 rounded-lg bg-[#5865F2]/25 hover:bg-[#5865F2]/40 border border-[#5865F2]/50 text-[#c7d2fe] hover:text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
-              title="Copiar resumo completo de todos os treinadores"
-            >
-              <Share2 className="w-3.5 h-3.5" />
-              <span>{copiedDiscord ? 'Tudo Copiado!' : 'Copiar Tudo'}</span>
-            </button>
-
-            {hasAnyPokemon && (
+            {orderedParticipants.length >= 2 && (
               <button
                 type="button"
-                onClick={onCopyImageDiscord}
-                disabled={isGeneratingImage}
-                className="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/30 border border-emerald-500/45 text-emerald-300 hover:text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40"
-                title="Copiar imagem com todos os Pokémon sorteados"
+                onClick={onQuickShuffleOrder}
+                disabled={isBusy}
+                className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 border border-amber-500/45 text-yellow-300 hover:text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40"
+                title="Sortear rapidamente a ordem dos treinadores"
               >
-                <ImageIcon className="w-3.5 h-3.5" />
-                <span>{isGeneratingImage ? 'Gerando...' : copiedImageDiscord ? 'Copiada!' : 'Card Geral'}</span>
+                <Shuffle className="w-3.5 h-3.5" />
+                <span>Sortear Ordem</span>
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={onResetDraft}
-              disabled={isBusy}
-              className="px-2.5 py-1 rounded-lg bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-300 text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-40"
-              title="Reiniciar todo o draft de tipos"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              <span>Reiniciar</span>
-            </button>
+            {claimedCount > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={onCopyDiscord}
+                  className="px-2.5 py-1 rounded-lg bg-[#5865F2]/25 hover:bg-[#5865F2]/40 border border-[#5865F2]/50 text-[#c7d2fe] hover:text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                  title="Copiar resumo completo de todos os treinadores"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>{copiedDiscord ? 'Tudo Copiado!' : 'Copiar Tudo'}</span>
+                </button>
+
+                {hasAnyPokemon && (
+                  <button
+                    type="button"
+                    onClick={onCopyImageDiscord}
+                    disabled={isGeneratingImage}
+                    className="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/30 border border-emerald-500/45 text-emerald-300 hover:text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40"
+                    title="Copiar imagem com todos os Pokémon sorteados"
+                  >
+                    <ImageIcon className="w-3.5 h-3.5" />
+                    <span>{isGeneratingImage ? 'Gerando...' : copiedImageDiscord ? 'Copiada!' : 'Card Geral'}</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={onResetDraft}
+                  disabled={isBusy}
+                  className="px-2.5 py-1 rounded-lg bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-300 text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-40"
+                  title="Reiniciar todo o draft de tipos"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Reiniciar</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
       )}

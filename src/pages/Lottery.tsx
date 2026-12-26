@@ -2,7 +2,7 @@ import { useState, useMemo, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { 
   Dices, Filter, Settings2, Sparkles, RefreshCw, History as HistoryIcon, 
-  Users, Plus, X, Share2, Check, Zap, Image as ImageIcon, Crown, AlertTriangle, BookOpen, Volume2, VolumeX, Scale, ChevronDown, ShieldCheck
+  Users, Plus, X, Share2, Check, Zap, Image as ImageIcon, Crown, AlertTriangle, BookOpen, Volume2, VolumeX, Scale, ChevronDown, ShieldCheck, Shuffle
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Button } from '../components/ui/Button';
@@ -26,6 +26,7 @@ import {
   getAvailableWheelTypes,
   getTypeDraftRoundInfo,
   getTypeSpinTargetTrainer,
+  shuffleDraftOrder,
 } from '../utils/typeDraft';
 import { StartersDraftBoard } from '../components/lottery/StartersDraftBoard';
 import { StartersRoulette } from '../components/lottery/StartersRoulette';
@@ -160,6 +161,7 @@ export default function Lottery() {
   const [typeAllowLegendary, setTypeAllowLegendary] = useLocalStorage<boolean>('cobblemon-type-allow-legendary', true);
   const [typeAllowStarters, setTypeAllowStarters] = useLocalStorage<boolean>('cobblemon-type-allow-starters-v2', false);
   const [typeEvolution, setTypeEvolution] = useLocalStorage<'all' | 'base' | 'evolved'>('cobblemon-type-evolution', 'all');
+  const [excludedTypeTrainers, setExcludedTypeTrainers] = useLocalStorage<string[]>('cobblemon-type-excluded-trainers', []);
 
   // Draw & Results State
   const [results, setResults] = useLocalStorage<Pokemon[]>('cobblemon-lottery-results', []);
@@ -185,6 +187,7 @@ export default function Lottery() {
     const removedName = participants[index];
     const nextList = participants.filter((_, i) => i !== index);
     setRawParticipants(nextList);
+    setExcludedTypeTrainers((prev) => prev.filter((name) => name !== removedName));
     if (selectedTrainer === removedName) {
       setSelectedTrainer(nextList.length > 0 ? nextList[0] : 'all');
     }
@@ -192,6 +195,7 @@ export default function Lottery() {
 
   const handleClearParticipants = () => {
     setRawParticipants([]);
+    setExcludedTypeTrainers([]);
     setSelectedTrainer('all');
   };
 
@@ -287,28 +291,61 @@ export default function Lottery() {
     typeAllowedGenerations.length > 0 ||
     typeEvolution !== 'all';
 
+  const typeDraftParticipants = useMemo(
+    () => participants.filter((name) => !excludedTypeTrainers.includes(name)),
+    [participants, excludedTypeTrainers]
+  );
+
+  const orderedTypeDraftParticipants = useMemo(() => {
+    const fromOrder = draftOrder.filter((name) => typeDraftParticipants.includes(name));
+    const notInOrder = typeDraftParticipants.filter((name) => !draftOrder.includes(name));
+    return [...fromOrder, ...notInOrder];
+  }, [draftOrder, typeDraftParticipants]);
+
   const availableWheelTypes = useMemo(
     () => getAvailableWheelTypes(claimedTypes),
     [claimedTypes]
   );
 
   const typeDraftRoundInfo = useMemo(
-    () => getTypeDraftRoundInfo(orderedDraftParticipants, claimedTypes),
-    [orderedDraftParticipants, claimedTypes]
+    () => getTypeDraftRoundInfo(orderedTypeDraftParticipants, claimedTypes),
+    [orderedTypeDraftParticipants, claimedTypes]
   );
 
-  const typeSpinTargetTrainer = useMemo(
-    () =>
-      getTypeSpinTargetTrainer(
-        participants,
-        activeSelectedTrainer,
-        orderedDraftParticipants,
-        claimedTypes
-      ),
-    [participants, activeSelectedTrainer, orderedDraftParticipants, claimedTypes]
-  );
+  const typeSpinTargetTrainer = useMemo(() => {
+    const effectiveSelected =
+      activeSelectedTrainer !== 'all' && typeDraftParticipants.includes(activeSelectedTrainer)
+        ? activeSelectedTrainer
+        : 'all';
+    return getTypeSpinTargetTrainer(
+      typeDraftParticipants,
+      effectiveSelected,
+      orderedTypeDraftParticipants,
+      claimedTypes
+    );
+  }, [typeDraftParticipants, activeSelectedTrainer, orderedTypeDraftParticipants, claimedTypes]);
 
   // ==================== HANDLERS: TYPE ROULETTE ====================
+  const handleToggleTypeParticipant = (name: string) => {
+    setExcludedTypeTrainers((prev) =>
+      prev.includes(name) ? prev.filter((t) => t !== name) : [...prev, name]
+    );
+  };
+
+  const handleSelectAllTypeParticipants = () => {
+    setExcludedTypeTrainers([]);
+  };
+
+  const handleQuickShuffleTypeOrder = (): string[] => {
+    if (typeDraftParticipants.length < 2) return orderedTypeDraftParticipants;
+    const nextOrder = shuffleDraftOrder(typeDraftParticipants, draftOrder);
+    setDraftOrder(nextOrder);
+    const orderedSelected = nextOrder.filter((name) => typeDraftParticipants.includes(name));
+    if (orderedSelected.length > 0 && Object.keys(claimedTypes).length === 0) {
+      setSelectedTrainer(orderedSelected[0]);
+    }
+    return orderedSelected;
+  };
   const handleOpenTypeModal = (trainer?: string) => {
     if (isDrawing) return;
     setTypeModalInitialTrainer(trainer || null);
@@ -356,8 +393,8 @@ export default function Lottery() {
     setClaimedTypes({});
     setClaimedTypePokemons({});
     setRolledTypes({});
-    if (orderedDraftParticipants.length > 0) {
-      setSelectedTrainer(orderedDraftParticipants[0]);
+    if (orderedTypeDraftParticipants.length > 0) {
+      setSelectedTrainer(orderedTypeDraftParticipants[0]);
     }
   };
 
@@ -375,8 +412,8 @@ export default function Lottery() {
     const allPokemons: Pokemon[] = [];
     const allOwners: string[] = [];
 
-    if (orderedDraftParticipants.length > 0) {
-      orderedDraftParticipants.forEach((trainer) => {
+    if (orderedTypeDraftParticipants.length > 0) {
+      orderedTypeDraftParticipants.forEach((trainer) => {
         Object.entries(claimedTypes)
           .filter(([, owner]) => owner === trainer)
           .forEach(([typeKey]) => {
@@ -1586,7 +1623,7 @@ export default function Lottery() {
               />
             ) : lotteryTab === 'type' ? (
               <TypeDraftBoard
-                orderedParticipants={orderedDraftParticipants}
+                orderedParticipants={orderedTypeDraftParticipants}
                 draftOrder={draftOrder}
                 claimedTypes={claimedTypes}
                 claimedTypePokemons={claimedTypePokemons}
@@ -1596,6 +1633,7 @@ export default function Lottery() {
                 nextSpinTrainer={typeSpinTargetTrainer}
                 isBusy={isDrawing || isTypeModalOpen}
                 onOpenRoulette={(trainer) => handleOpenTypeModal(trainer)}
+                onQuickShuffleOrder={handleQuickShuffleTypeOrder}
                 onDrawTypePokemon={(typeKey, trainer) =>
                   handleDrawFromRouletteType(typeKey, trainer, { suppressResultsModal: false })
                 }
@@ -2014,6 +2052,85 @@ export default function Lottery() {
                     </button>
                   )}
                 </div>
+
+                {/* Participantes deste Sorteio + Ordem Rápida */}
+                {participants.length > 0 && (
+                  <div className="bg-cobble-950/70 border border-cobble-700/80 rounded-xl p-2.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-[11px] font-black uppercase tracking-wider text-cobble-300 flex items-center gap-1.5">
+                        <Users className="w-3.5 h-3.5 text-yellow-400" />
+                        <span>
+                          Jogadores no Sorteio ({typeDraftParticipants.length}/{participants.length})
+                        </span>
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {excludedTypeTrainers.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={handleSelectAllTypeParticipants}
+                            className="px-2 py-0.5 rounded-lg bg-cobble-800 hover:bg-cobble-700 border border-cobble-600 text-[10px] font-bold text-cobble-200 cursor-pointer"
+                          >
+                            Todos
+                          </button>
+                        )}
+                        {typeDraftParticipants.length >= 2 && (
+                          <button
+                            type="button"
+                            onClick={handleQuickShuffleTypeOrder}
+                            className="px-2 py-0.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 border border-amber-500/45 text-yellow-300 text-[10px] font-black flex items-center gap-1 cursor-pointer transition-colors"
+                            title="Sortear rapidamente a ordem dos jogadores selecionados"
+                          >
+                            <Shuffle className="w-3 h-3" />
+                            <span>Sortear Ordem</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {participants.map((name) => {
+                        const isIncluded = !excludedTypeTrainers.includes(name);
+                        const orderPos = orderedTypeDraftParticipants.indexOf(name);
+                        return (
+                          <button
+                            key={name}
+                            type="button"
+                            onClick={() => handleToggleTypeParticipant(name)}
+                            className={cn(
+                              'inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer',
+                              isIncluded
+                                ? 'bg-emerald-500/20 border-emerald-400/70 text-emerald-100'
+                                : 'bg-cobble-900/60 border-cobble-800 text-cobble-500 hover:text-cobble-300 hover:border-cobble-600'
+                            )}
+                            title={
+                              isIncluded
+                                ? `Clique para remover ${name} deste sorteio`
+                                : `Clique para incluir ${name} neste sorteio`
+                            }
+                          >
+                            {isIncluded ? (
+                              <Check className="w-3 h-3 text-emerald-400 shrink-0" />
+                            ) : (
+                              <Plus className="w-3 h-3 shrink-0" />
+                            )}
+                            {isIncluded && orderPos !== -1 && (
+                              <span className="text-[10px] font-mono text-yellow-300">
+                                {orderPos + 1}º
+                              </span>
+                            )}
+                            <span className={cn(!isIncluded && 'line-through')}>{name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {typeDraftParticipants.length === 0 && (
+                      <p className="text-[11px] text-amber-300/90 font-medium">
+                        Nenhum treinador selecionado — clique em um nome para incluir ou gire livremente.
+                      </p>
+                    )}
+                  </div>
+                )}
 
                 {/* Quantidade em Pílulas (padrão 3) */}
                 <div>
@@ -3048,7 +3165,7 @@ export default function Lottery() {
         isOpen={isTypeModalOpen}
         initialTrainer={typeModalInitialTrainer}
         onClose={() => setIsTypeModalOpen(false)}
-        orderedParticipants={orderedDraftParticipants}
+        orderedParticipants={orderedTypeDraftParticipants}
         draftOrder={draftOrder}
         availableWheelTypes={availableWheelTypes}
         claimedTypes={claimedTypes}
@@ -3070,6 +3187,7 @@ export default function Lottery() {
         onRerollSinglePokemon={handleRerollSingleTypePokemon}
         onViewTypeInFullModal={handleViewTypePokemons}
         onViewTrainerInFullModal={handleViewTrainerPokemons}
+        onQuickShuffleOrder={handleQuickShuffleTypeOrder}
         onUnlinkType={handleUnlinkClaimedType}
         onResetDraft={handleResetTypesDraft}
       />

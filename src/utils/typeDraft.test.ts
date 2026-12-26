@@ -7,6 +7,7 @@ import {
   getNextUnrolledTypeTarget,
   getTypeDraftRoundInfo,
   getTypeSpinTargetTrainer,
+  shuffleDraftOrder,
 } from './typeDraft';
 import { formatTypesDraftForDiscord } from './discord';
 import { ALL_POKEMON_TYPES } from './typeMeta';
@@ -192,5 +193,15 @@ describe('typeDraft helpers', () => {
         { fire: [{ id: 6 }], dragon: [{ id: 149 }], water: [{ id: 9 }], ice: [{ id: 131 }] }
       )
     ).toBeNull();
+  });
+
+  it('shuffles only selected trainers while preserving remaining existing order', () => {
+    const selected = ['Lucca', 'Pedro'];
+    const existing = ['Ana', 'Lucca', 'João', 'Pedro'];
+    const result = shuffleDraftOrder(selected, existing, () => 0);
+
+    expect(result.slice(0, 2)).toEqual(['Pedro', 'Lucca']);
+    expect(result.slice(2)).toEqual(['Ana', 'João']);
+    expect(new Set(result).size).toBe(4);
   });
 });
