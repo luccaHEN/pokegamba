@@ -31,6 +31,7 @@ interface TypeDraftBoardProps {
   nextSpinTrainer: string;
   isBusy: boolean;
   onOpenRoulette: (trainer?: string) => void;
+  onRerollType: (typeKey: string, trainer: string) => void;
   onQuickShuffleOrder: () => void;
   onDrawTypePokemon: (typeKey: string, trainer: string) => void;
   onDrawAllTrainerPokemons: (trainer: string) => void;
@@ -68,6 +69,7 @@ export function TypeDraftBoard({
   nextSpinTrainer,
   isBusy,
   onOpenRoulette,
+  onRerollType,
   onQuickShuffleOrder,
   onDrawTypePokemon,
   onDrawAllTrainerPokemons,
@@ -314,7 +316,7 @@ export function TypeDraftBoard({
                         className="rounded-xl border bg-cobble-900/85 p-2 flex flex-col sm:flex-row sm:items-center gap-2.5"
                       >
                         {/* Left: Type label + controls */}
-                        <div className="flex items-center justify-between sm:justify-start gap-2 sm:w-44 shrink-0">
+                        <div className="flex items-center justify-between sm:justify-start gap-2 sm:min-w-[250px] shrink-0 flex-wrap">
                           <div className="flex items-center gap-1.5 min-w-0">
                             <span className="text-[10px] font-black text-cobble-400 shrink-0">
                               {slotIdx + 1}º
@@ -336,6 +338,20 @@ export function TypeDraftBoard({
                                 <Eye className="w-3 h-3" />
                               </button>
                             )}
+                            <button
+                              type="button"
+                              onClick={() => onRerollType(typeKey, name)}
+                              disabled={isBusy || availableCount === 0}
+                              className="px-2 py-1 rounded-lg bg-blue-600/20 hover:bg-blue-600/40 text-blue-200 border border-blue-500/40 font-bold text-[10px] flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-40"
+                              title={
+                                availableCount === 0
+                                  ? 'Nenhum outro tipo disponível na roleta'
+                                  : `Rolar ${formatPokemonType(typeKey)} novamente na roleta`
+                              }
+                            >
+                              <RefreshCw className="w-3 h-3" />
+                              <span>Rolar Tipo</span>
+                            </button>
                             <button
                               type="button"
                               onClick={() => onDrawTypePokemon(typeKey, name)}
@@ -411,7 +427,7 @@ export function TypeDraftBoard({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <PokemonTypeBadge type={typeKey} />
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
                       {linkedPokemons.length > 0 && (
                         <button
                           type="button"
@@ -422,6 +438,20 @@ export function TypeDraftBoard({
                           <span>Ver / Copiar</span>
                         </button>
                       )}
+                      <button
+                        type="button"
+                        onClick={() => onRerollType(typeKey, '')}
+                        disabled={isBusy || availableCount === 0}
+                        className="px-2.5 py-1 rounded-lg bg-blue-600/20 hover:bg-blue-600/40 text-blue-200 border border-blue-500/40 font-bold text-xs flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                        title={
+                          availableCount === 0
+                            ? 'Nenhum outro tipo disponível na roleta'
+                            : `Rolar ${formatPokemonType(typeKey)} novamente na roleta`
+                        }
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>Rolar Tipo</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => onDrawTypePokemon(typeKey, '')}

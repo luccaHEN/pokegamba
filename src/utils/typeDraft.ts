@@ -34,6 +34,36 @@ export function assignTypeToTrainer(
 }
 
 /**
+ * Replaces an existing claimed type key with a new available type while
+ * preserving the trainer ownership and the slot order in the record.
+ */
+export function replaceClaimedType(
+  claimedTypes: Record<string, string>,
+  oldTypeKey: string,
+  newTypeKey: string,
+  trainer?: string
+): Record<string, string> {
+  if (!(oldTypeKey in claimedTypes)) return claimedTypes;
+  if (!ALL_POKEMON_TYPES.includes(newTypeKey as (typeof ALL_POKEMON_TYPES)[number])) {
+    return claimedTypes;
+  }
+  if (oldTypeKey === newTypeKey || newTypeKey in claimedTypes) {
+    return claimedTypes;
+  }
+
+  const targetOwner = (trainer !== undefined ? trainer : claimedTypes[oldTypeKey]).trim();
+  const next: Record<string, string> = {};
+  for (const [key, owner] of Object.entries(claimedTypes)) {
+    if (key === oldTypeKey) {
+      next[newTypeKey] = targetOwner;
+    } else {
+      next[key] = owner;
+    }
+  }
+  return next;
+}
+
+/**
  * Finds the next trainer in draft order who does not yet have any linked type.
  */
 export function getNextPendingTypeTrainer(

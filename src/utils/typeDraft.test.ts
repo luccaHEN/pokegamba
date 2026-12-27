@@ -7,6 +7,7 @@ import {
   getNextUnrolledTypeTarget,
   getTypeDraftRoundInfo,
   getTypeSpinTargetTrainer,
+  replaceClaimedType,
   shuffleDraftOrder,
 } from './typeDraft';
 import { formatTypesDraftForDiscord } from './discord';
@@ -203,5 +204,27 @@ describe('typeDraft helpers', () => {
     expect(result.slice(0, 2)).toEqual(['Pedro', 'Lucca']);
     expect(result.slice(2)).toEqual(['Ana', 'João']);
     expect(new Set(result).size).toBe(4);
+  });
+
+  it('replaces a claimed type in-place preserving trainer ownership and slot order', () => {
+    const initial = { bug: 'Lucca', water: 'João', dragon: 'Lucca' };
+    const updated = replaceClaimedType(initial, 'bug', 'fire', 'Lucca');
+
+    expect(Object.entries(updated)).toEqual([
+      ['fire', 'Lucca'],
+      ['water', 'João'],
+      ['dragon', 'Lucca'],
+    ]);
+    expect(getAvailableWheelTypes(updated)).toContain('bug');
+    expect(getAvailableWheelTypes(updated)).not.toContain('fire');
+
+    // Works when no trainer name is assigned
+    expect(replaceClaimedType({ bug: '' }, 'bug', 'ice')).toEqual({ ice: '' });
+
+    // Ignores invalid replacements
+    expect(replaceClaimedType(initial, 'missing', 'fire')).toBe(initial);
+    expect(replaceClaimedType(initial, 'bug', 'water')).toBe(initial);
+    expect(replaceClaimedType(initial, 'bug', 'bug')).toBe(initial);
+    expect(replaceClaimedType(initial, 'bug', 'invalid')).toBe(initial);
   });
 });

@@ -20,7 +20,11 @@ import type { Pokemon } from '../../types/pokemon';
 import { cn } from '../../utils/cn';
 import { copyToClipboard, formatLotteryForDiscord } from '../../utils/discord';
 import { copyImageBlobToClipboard, downloadImageBlob, generateLotteryCardImage } from '../../utils/cardGenerator';
-import { getNextPendingPokemonTrainer, getTypeDraftRoundInfo } from '../../utils/typeDraft';
+import {
+  getNextPendingPokemonTrainer,
+  getTypeDraftRoundInfo,
+  replaceClaimedType,
+} from '../../utils/typeDraft';
 import { ALL_POKEMON_TYPES, getTypeIconUrl, getTypeVisualMeta } from '../../utils/typeMeta';
 import { PokemonTypeBadge, formatPokemonType } from '../pokemon/PokemonTypeBadge';
 import { Button } from '../ui/Button';
@@ -30,6 +34,7 @@ import raticateImg from '../../assets/raticate.png';
 interface TypeDraftModalProps {
   isOpen: boolean;
   initialTrainer?: string | null;
+  initialRerollTarget?: { typeKey: string; trainer: string } | null;
   onClose: () => void;
   orderedParticipants: string[];
   draftOrder: string[];
@@ -43,6 +48,7 @@ interface TypeDraftModalProps {
   soundEnabled: boolean;
   onToggleSound: () => void;
   onSpinComplete: (winnerType: string, trainer: string) => void;
+  onReplaceType: (oldTypeKey: string, newTypeKey: string, trainer: string) => void;
   onAssignManualType: (typeKey: string, trainer: string) => void;
   onDrawPokemonsForType: (typeKey: string, trainer: string) => Promise<void>;
   onDrawAllTypesForTrainer: (trainer: string) => Promise<void>;
@@ -68,6 +74,7 @@ function getPokemonSprite(pokemon: Pokemon): string {
 export function TypeDraftModal({
   isOpen,
   initialTrainer,
+  initialRerollTarget,
   onClose,
   orderedParticipants,
   draftOrder,
@@ -81,6 +88,7 @@ export function TypeDraftModal({
   soundEnabled,
   onToggleSound,
   onSpinComplete,
+  onReplaceType,
   onAssignManualType,
   onDrawPokemonsForType,
   onDrawAllTypesForTrainer,
@@ -93,10 +101,13 @@ export function TypeDraftModal({
 }: TypeDraftModalProps) {
   const wheelRef = useRef<TypeWheelHandle>(null);
   const spinningTrainerRef = useRef<string>('');
+  const rerollTargetRef = useRef<{ oldTypeKey: string; trainer: string } | null>(null);
+  const pendingAutoSpinRef = useRef<boolean>(false);
 
   const [modalStep, setModalStep] = useState<'types' | 'pokemon'>('types');
   const [activeTrainer, setActiveTrainer] = useState<string>('');
   const [activeUnassignedType, setActiveUnassignedType] = useState<string | null>(null);
+  const [activeRerollOldType, setActiveRerollOldType] = useState<string | null>(null);
   const [lastWonResult, setLastWonResult] = useState<{ typeKey: string; trainer: string } | null>(null);
   const [isSpinningWheel, setIsSpinningWheel] = useState(false);
   const [inputMode, setInputMode] = useState<'wheel' | 'manual'>('wheel');
@@ -122,17 +133,35 @@ export function TypeDraftModal({
   useEffect(() => {
     if (!isOpen) return;
 
+    rerollTargetRef.current = null;
+    spinningTrainerRef.current = '';
+    pendingAutoSpinRef.current = false;
+    setActiveRerollOldType(null);
+    setLastWonResult(null);
+    setInputMode('wheel');
+    setCopiedText(false);
+    setCopiedImage(false);
+
+    if (initialRerollTarget && availableWheelTypes.length > 0) {
+      setModalStep('types');
+      setActiveTrainer(initialRerollTarget.trainer);
+      setActiveUnassignedType(Object.keys(claimedTypes)[0] || null);
+      setActiveRerollOldType(initialRerollTarget.typeKey);
+      rerollTargetRef.current = {
+        oldTypeKey: initialRerollTarget.typeKey,
+        trainer: initialRerollTarget.trainer,
+      };
+      spinningTrainerRef.current = initialRerollTarget.trainer;
+      pendingAutoSpinRef.current = true;
+      return;
+    }
+
     const allDoneTypes =
       orderedParticipants.length > 0 &&
       orderedParticipants.every(
         (trainer) =>
           Object.values(claimedTypes).filter((owner) => owner === trainer).length >= 2
       );
-
-    setLastWonResult(null);
-    setInputMode('wheel');
-    setCopiedText(false);
-    setCopiedImage(false);
 
     if (allDoneTypes) {
       setModalStep('pokemon');
@@ -155,7 +184,22 @@ export function TypeDraftModal({
     }
     // Initialize only when modal opens
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, initialTrainer]);
+  }, [isOpen, initialTrainer, initialRerollTarget]);
+
+  useEffect(() => {
+    if (
+      isOpen &&
+      modalStep === 'types' &&
+      inputMode === 'wheel' &&
+      pendingAutoSpinRef.current &&
+      wheelRef.current &&
+      !isSpinningWheel &&
+      availableWheelTypes.length > 0
+    ) {
+      pendingAutoSpinRef.current = false;
+      wheelRef.current.spin();
+    }
+  }, [isOpen, modalStep, inputMode, isSpinningWheel, availableWheelTypes.length]);
 
   if (!isOpen) return null;
 
@@ -183,8 +227,14 @@ export function TypeDraftModal({
   const activeTrainerAllRolled =
     activeTrainerTypes.length > 0 && !activeTrainerHasPendingTypes && activeTrainerAllPokemons.length > 0;
 
-  const advanceAfterTypeAssignment = (winnerType: string, owner: string) => {
-    const simulatedClaimed = { ...claimedTypes, [winnerType]: owner };
+  const advanceAfterTypeAssignment = (
+    winnerType: string,
+    owner: string,
+    replacedOldTypeKey?: string
+  ) => {
+    const simulatedClaimed = replacedOldTypeKey
+      ? replaceClaimedType(claimedTypes, replacedOldTypeKey, winnerType, owner)
+      : { ...claimedTypes, [winnerType]: owner };
     setLastWonResult({ typeKey: winnerType, trainer: owner });
 
     if (orderedParticipants.length === 0) {
@@ -196,22 +246,46 @@ export function TypeDraftModal({
     setActiveTrainer(nextInfo.nextTrainer);
   };
 
-  const handleStartSpin = () => {
+  const startWheelSpinForTrainer = (trainer: string, rerollOldType?: string) => {
     if (isSpinningWheel || isDrawingPokemon || availableWheelTypes.length === 0) return;
-    wheelRef.current?.spin();
+    spinningTrainerRef.current = trainer;
+    rerollTargetRef.current = rerollOldType ? { oldTypeKey: rerollOldType, trainer } : null;
+    setActiveTrainer(trainer);
+    setActiveRerollOldType(rerollOldType || null);
+    setInputMode('wheel');
+    setModalStep('types');
+
+    if (modalStep === 'types' && inputMode === 'wheel' && wheelRef.current) {
+      wheelRef.current.spin();
+    } else {
+      pendingAutoSpinRef.current = true;
+    }
   };
 
   const handleWheelSpinStart = () => {
-    spinningTrainerRef.current = activeTrainer;
+    if (!spinningTrainerRef.current) {
+      spinningTrainerRef.current = activeTrainer;
+    }
     setIsSpinningWheel(true);
   };
 
   const handleWheelSpinComplete = (winnerType: string) => {
     setIsSpinningWheel(false);
+    const rerollTarget = rerollTargetRef.current;
+    const owner = rerollTarget ? rerollTarget.trainer : spinningTrainerRef.current || activeTrainer;
+    spinningTrainerRef.current = '';
+    rerollTargetRef.current = null;
+    setActiveRerollOldType(null);
+
     if (!winnerType) return;
-    const owner = spinningTrainerRef.current || activeTrainer;
-    onSpinComplete(winnerType, owner);
-    advanceAfterTypeAssignment(winnerType, owner);
+
+    if (rerollTarget) {
+      onReplaceType(rerollTarget.oldTypeKey, winnerType, owner);
+      advanceAfterTypeAssignment(winnerType, owner, rerollTarget.oldTypeKey);
+    } else {
+      onSpinComplete(winnerType, owner);
+      advanceAfterTypeAssignment(winnerType, owner);
+    }
   };
 
   const handlePickManual = (typeKey: string) => {
@@ -412,18 +486,32 @@ export function TypeDraftModal({
                   </span>
                 </div>
 
-                {activeTrainer && !allTrainersHaveTwoTypes && (
-                  <div className="w-full rounded-xl bg-blue-500/15 border border-blue-400/50 px-3 py-2 flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-blue-200 flex items-center gap-1.5 truncate">
-                      <Crown className="w-4 h-4 text-yellow-400 shrink-0" />
+                {activeRerollOldType ? (
+                  <div className="w-full rounded-xl bg-amber-500/15 border border-amber-400/60 px-3 py-2 flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-amber-200 flex items-center gap-1.5 truncate">
+                      <RefreshCw className={cn('w-4 h-4 text-amber-300 shrink-0', isSpinningWheel && 'animate-spin')} />
                       <span className="truncate">
-                        Próximo giro: <strong className="text-white">{activeTrainer}</strong>
+                        Rolando novamente para{' '}
+                        <strong className="text-white">{activeTrainer || 'o draft'}</strong>:
                       </span>
                     </span>
-                    <span className="text-[11px] font-black px-2 py-0.5 rounded-full bg-blue-600 text-white shrink-0">
-                      {activeTrainerRoundNumber}º Tipo
-                    </span>
+                    <PokemonTypeBadge type={activeRerollOldType} className="!text-[10px]" />
                   </div>
+                ) : (
+                  activeTrainer &&
+                  !allTrainersHaveTwoTypes && (
+                    <div className="w-full rounded-xl bg-blue-500/15 border border-blue-400/50 px-3 py-2 flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-blue-200 flex items-center gap-1.5 truncate">
+                        <Crown className="w-4 h-4 text-yellow-400 shrink-0" />
+                        <span className="truncate">
+                          Próximo giro: <strong className="text-white">{activeTrainer}</strong>
+                        </span>
+                      </span>
+                      <span className="text-[11px] font-black px-2 py-0.5 rounded-full bg-blue-600 text-white shrink-0">
+                        {activeTrainerRoundNumber}º Tipo
+                      </span>
+                    </div>
+                  )
                 )}
 
                 {availableWheelTypes.length === 0 ? (
@@ -458,19 +546,37 @@ export function TypeDraftModal({
                       size={320}
                     />
 
-                    {allTrainersHaveTwoTypes ? (
-                      <Button
-                        onClick={handleGoToPokemonPhase}
-                        disabled={isSpinningWheel}
-                        size="sm"
-                        className="w-full py-3 text-sm font-black rounded-xl !bg-gradient-to-r !from-yellow-400 !to-yellow-500 hover:!from-yellow-300 hover:!to-yellow-400 !text-slate-950 shadow-lg cursor-pointer"
-                      >
-                        <Zap className="w-4 h-4 mr-1.5" />
-                        Todos têm 2 tipos! Sortear os Pokémon
-                      </Button>
+                    {allTrainersHaveTwoTypes && !activeRerollOldType ? (
+                      <div className="w-full space-y-2">
+                        <Button
+                          onClick={handleGoToPokemonPhase}
+                          disabled={isSpinningWheel}
+                          size="sm"
+                          className="w-full py-3 text-sm font-black rounded-xl !bg-gradient-to-r !from-yellow-400 !to-yellow-500 hover:!from-yellow-300 hover:!to-yellow-400 !text-slate-950 shadow-lg cursor-pointer"
+                        >
+                          <Zap className="w-4 h-4 mr-1.5" />
+                          Todos têm 2 tipos! Sortear os Pokémon
+                        </Button>
+                        {lastWonResult && lastWonResult.typeKey in claimedTypes && availableWheelTypes.length > 0 && (
+                          <Button
+                            onClick={() =>
+                              startWheelSpinForTrainer(lastWonResult.trainer, lastWonResult.typeKey)
+                            }
+                            disabled={isSpinningWheel || isDrawingPokemon}
+                            variant="secondary"
+                            size="sm"
+                            className="w-full py-2 text-xs font-black rounded-xl !bg-blue-600/20 hover:!bg-blue-600/35 !border-blue-500/50 !text-blue-200 cursor-pointer"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
+                            Rolar {formatPokemonType(lastWonResult.typeKey)} Novamente ({lastWonResult.trainer})
+                          </Button>
+                        )}
+                      </div>
                     ) : (
                       <Button
-                        onClick={handleStartSpin}
+                        onClick={() =>
+                          startWheelSpinForTrainer(activeTrainer, activeRerollOldType || undefined)
+                        }
                         disabled={isSpinningWheel || isDrawingPokemon}
                         size="sm"
                         className="w-full py-3 text-sm font-black rounded-xl !bg-blue-600 hover:!bg-blue-500 text-white border border-blue-700 shadow-lg cursor-pointer"
@@ -478,9 +584,11 @@ export function TypeDraftModal({
                         <Sparkles className="w-4 h-4 mr-1.5" />
                         {isSpinningWheel
                           ? `Girando para ${spinningTrainerRef.current || activeTrainer}...`
-                          : activeTrainer
-                            ? `Girar ${activeTrainerRoundNumber}º Tipo para ${activeTrainer}`
-                            : 'Girar Roleta de Tipo!'}
+                          : activeRerollOldType
+                            ? `Rolar novamente para ${activeTrainer || 'o draft'}`
+                            : activeTrainer
+                              ? `Girar ${activeTrainerRoundNumber}º Tipo para ${activeTrainer}`
+                              : 'Girar Roleta de Tipo!'}
                       </Button>
                     )}
                   </>
@@ -530,17 +638,38 @@ export function TypeDraftModal({
                     key={`${lastWonResult.typeKey}-${lastWonResult.trainer}`}
                     initial={{ opacity: 0, y: -6 }}
                     animate={{ opacity: 1, y: 0 }}
-                    className="rounded-2xl bg-emerald-500/15 border border-emerald-400/50 px-3.5 py-2.5 flex items-center justify-between gap-2"
+                    className="rounded-2xl bg-emerald-500/15 border border-emerald-400/50 px-3.5 py-2.5 flex items-center justify-between gap-2 flex-wrap"
                   >
-                    <span className="text-xs font-black text-emerald-200 flex items-center gap-1.5">
-                      <span>🎉</span>
-                      <span>
-                        {lastWonResult.trainer
-                          ? `${lastWonResult.trainer} ganhou`
-                          : 'Tipo sorteado:'}
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-black text-emerald-200 flex items-center gap-1.5">
+                        <span>🎉</span>
+                        <span>
+                          {lastWonResult.trainer
+                            ? `${lastWonResult.trainer} ganhou`
+                            : 'Tipo sorteado:'}
+                        </span>
                       </span>
-                    </span>
-                    <PokemonTypeBadge type={lastWonResult.typeKey} />
+                      <PokemonTypeBadge type={lastWonResult.typeKey} />
+                    </div>
+
+                    {lastWonResult.typeKey in claimedTypes && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          startWheelSpinForTrainer(lastWonResult.trainer, lastWonResult.typeKey)
+                        }
+                        disabled={isSpinningWheel || isDrawingPokemon || availableWheelTypes.length === 0}
+                        className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-black flex items-center gap-1 shadow transition-colors cursor-pointer disabled:opacity-40"
+                        title={
+                          availableWheelTypes.length === 0
+                            ? 'Nenhum outro tipo disponível na roleta'
+                            : `Não quer ${formatPokemonType(lastWonResult.typeKey)}? Rolar este tipo novamente`
+                        }
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        <span>Rolar Novamente</span>
+                      </button>
+                    )}
                   </motion.div>
                 )}
 
@@ -641,6 +770,19 @@ export function TypeDraftModal({
                                     <PokemonTypeBadge type={tKey} className="!text-[10px] !px-1.5 !py-0" />
                                     <button
                                       type="button"
+                                      onClick={() => startWheelSpinForTrainer(name, tKey)}
+                                      disabled={isSpinningWheel || isDrawingPokemon || availableWheelTypes.length === 0}
+                                      className="text-cobble-400 hover:text-blue-300 transition-colors cursor-pointer disabled:opacity-40"
+                                      title={
+                                        availableWheelTypes.length === 0
+                                          ? 'Nenhum outro tipo disponível na roleta'
+                                          : `Rolar ${formatPokemonType(tKey)} novamente`
+                                      }
+                                    >
+                                      <RefreshCw className="w-3 h-3" />
+                                    </button>
+                                    <button
+                                      type="button"
                                       onClick={() => {
                                         setActiveTrainer(name);
                                         onUnlinkType(tKey);
@@ -671,6 +813,19 @@ export function TypeDraftModal({
                             className="inline-flex items-center gap-1 bg-cobble-900 border border-cobble-700 rounded-lg px-1.5 py-0.5"
                           >
                             <PokemonTypeBadge type={tKey} className="!text-[10px]" />
+                            <button
+                              type="button"
+                              onClick={() => startWheelSpinForTrainer('', tKey)}
+                              disabled={isSpinningWheel || isDrawingPokemon || availableWheelTypes.length === 0}
+                              className="text-cobble-400 hover:text-blue-300 cursor-pointer disabled:opacity-40"
+                              title={
+                                availableWheelTypes.length === 0
+                                  ? 'Nenhum outro tipo disponível na roleta'
+                                  : `Rolar ${formatPokemonType(tKey)} novamente`
+                              }
+                            >
+                              <RefreshCw className="w-3 h-3" />
+                            </button>
                             <button
                               type="button"
                               onClick={() => onUnlinkType(tKey)}
@@ -806,6 +961,20 @@ export function TypeDraftModal({
                                 {idx + 1}º ({typeQuantity})
                               </span>
                               <PokemonTypeBadge type={tKey} className="text-sm px-3 py-0.5" />
+                              <button
+                                type="button"
+                                onClick={() => startWheelSpinForTrainer(activeTrainer, tKey)}
+                                disabled={isDrawingPokemon || availableWheelTypes.length === 0}
+                                className="px-2 py-1 rounded-lg bg-blue-600/20 hover:bg-blue-600/40 border border-blue-500/40 text-blue-200 text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-40"
+                                title={
+                                  availableWheelTypes.length === 0
+                                    ? 'Nenhum outro tipo disponível na roleta'
+                                    : `Não quer ${formatPokemonType(tKey)}? Rolar este tipo novamente`
+                                }
+                              >
+                                <RefreshCw className="w-3 h-3" />
+                                <span>Rolar Tipo</span>
+                              </button>
                             </div>
                           ))}
                         </div>
@@ -853,23 +1022,39 @@ export function TypeDraftModal({
                                 style={{ borderColor: `${meta.color}55` }}
                                 className="rounded-2xl border bg-cobble-900/80 p-3 space-y-2.5"
                               >
-                                <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center justify-between gap-2 flex-wrap">
                                   <div className="flex items-center gap-2">
                                     <span className="text-[11px] font-black text-cobble-400">
                                       {slotIdx + 1}º Tipo
                                     </span>
                                     <PokemonTypeBadge type={tKey} />
                                   </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => onDrawPokemonsForType(tKey, activeTrainer)}
-                                    disabled={isDrawingPokemon}
-                                    className="px-2 py-1 rounded-lg bg-cobble-800 hover:bg-cobble-700 border border-cobble-600 text-[11px] font-bold text-cobble-200 flex items-center gap-1 cursor-pointer disabled:opacity-40"
-                                    title={`Re-sortear apenas os ${typeQuantity} de ${formatPokemonType(tKey)}`}
-                                  >
-                                    <RefreshCw className="w-3 h-3" />
-                                    <span>Re-sortear</span>
-                                  </button>
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => startWheelSpinForTrainer(activeTrainer, tKey)}
+                                      disabled={isDrawingPokemon || availableWheelTypes.length === 0}
+                                      className="px-2 py-1 rounded-lg bg-blue-600/20 hover:bg-blue-600/40 border border-blue-500/40 text-[11px] font-bold text-blue-200 flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                                      title={
+                                        availableWheelTypes.length === 0
+                                          ? 'Nenhum outro tipo disponível na roleta'
+                                          : `Rolar ${formatPokemonType(tKey)} novamente na roleta`
+                                      }
+                                    >
+                                      <RefreshCw className="w-3 h-3" />
+                                      <span>Rolar Tipo</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => onDrawPokemonsForType(tKey, activeTrainer)}
+                                      disabled={isDrawingPokemon}
+                                      className="px-2 py-1 rounded-lg bg-cobble-800 hover:bg-cobble-700 border border-cobble-600 text-[11px] font-bold text-cobble-200 flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                                      title={`Re-sortear apenas os ${typeQuantity} de ${formatPokemonType(tKey)}`}
+                                    >
+                                      <RefreshCw className="w-3 h-3" />
+                                      <span>Re-sortear</span>
+                                    </button>
+                                  </div>
                                 </div>
 
                                 <div className="grid grid-cols-3 gap-2">
@@ -1057,7 +1242,7 @@ export function TypeDraftModal({
                                 </div>
                               ))}
                             </div>
-                            <div className="flex gap-2">
+                            <div className="flex gap-2 flex-wrap">
                               <Button
                                 onClick={handleCopyDrawnText}
                                 size="sm"
@@ -1065,6 +1250,16 @@ export function TypeDraftModal({
                               >
                                 <Copy className="w-3.5 h-3.5 mr-1.5" />
                                 {copiedText ? 'Copiado!' : 'Copiar Texto'}
+                              </Button>
+                              <Button
+                                onClick={() => startWheelSpinForTrainer('', activeUnassignedType)}
+                                disabled={isDrawingPokemon || availableWheelTypes.length === 0}
+                                variant="secondary"
+                                size="sm"
+                                className="px-4 text-xs font-bold rounded-xl !bg-blue-600/20 hover:!bg-blue-600/40 !border-blue-500/40 !text-blue-200 cursor-pointer"
+                              >
+                                <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
+                                Rolar Tipo
                               </Button>
                               <Button
                                 onClick={() => onViewTypeInFullModal(activeUnassignedType, '')}
@@ -1078,14 +1273,26 @@ export function TypeDraftModal({
                             </div>
                           </>
                         ) : (
-                          <Button
-                            onClick={() => onDrawPokemonsForType(activeUnassignedType, '')}
-                            size="sm"
-                            className="w-full py-3 text-sm font-black rounded-xl !bg-yellow-400 !text-slate-950 cursor-pointer"
-                          >
-                            <Zap className="w-4 h-4 mr-1.5" />
-                            Sortear {typeQuantity} Pokémon de {formatPokemonType(activeUnassignedType)}
-                          </Button>
+                          <div className="flex flex-col sm:flex-row gap-2">
+                            <Button
+                              onClick={() => onDrawPokemonsForType(activeUnassignedType, '')}
+                              size="sm"
+                              className="flex-1 py-3 text-sm font-black rounded-xl !bg-yellow-400 !text-slate-950 cursor-pointer"
+                            >
+                              <Zap className="w-4 h-4 mr-1.5" />
+                              Sortear {typeQuantity} Pokémon de {formatPokemonType(activeUnassignedType)}
+                            </Button>
+                            <Button
+                              onClick={() => startWheelSpinForTrainer('', activeUnassignedType)}
+                              disabled={isDrawingPokemon || availableWheelTypes.length === 0}
+                              variant="secondary"
+                              size="sm"
+                              className="py-3 px-4 text-xs font-bold rounded-xl !bg-blue-600/20 hover:!bg-blue-600/40 !border-blue-500/40 !text-blue-200 cursor-pointer"
+                            >
+                              <RefreshCw className="w-4 h-4 mr-1.5" />
+                              Rolar Tipo Novamente
+                            </Button>
+                          </div>
                         )}
                       </div>
                     )}

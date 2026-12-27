@@ -26,6 +26,7 @@ import {
   getAvailableWheelTypes,
   getTypeDraftRoundInfo,
   getTypeSpinTargetTrainer,
+  replaceClaimedType,
   shuffleDraftOrder,
 } from '../utils/typeDraft';
 import { StartersDraftBoard } from '../components/lottery/StartersDraftBoard';
@@ -146,6 +147,7 @@ export default function Lottery() {
   // Tab 2: Type Roulette & Draft State
   const [isTypeModalOpen, setIsTypeModalOpen] = useState(false);
   const [typeModalInitialTrainer, setTypeModalInitialTrainer] = useState<string | null>(null);
+  const [typeModalInitialReroll, setTypeModalInitialReroll] = useState<{ typeKey: string; trainer: string } | null>(null);
   const [showTypeConfetti, setShowTypeConfetti] = useState(false);
   const [claimedTypes, setClaimedTypes] = useLocalStorage<Record<string, string>>('cobblemon-claimed-types', {});
   const [claimedTypePokemons, setClaimedTypePokemons] = useLocalStorage<Record<string, Pokemon[]>>('cobblemon-claimed-type-pokemons', {});
@@ -354,9 +356,12 @@ export default function Lottery() {
     }
     return orderedSelected;
   };
-  const handleOpenTypeModal = (trainer?: string) => {
+  const handleOpenTypeModal = (trainer?: string, rerollTypeKey?: string) => {
     if (isDrawing) return;
     setTypeModalInitialTrainer(trainer || null);
+    setTypeModalInitialReroll(
+      rerollTypeKey ? { typeKey: rerollTypeKey, trainer: trainer || '' } : null
+    );
     setIsTypeModalOpen(true);
   };
 
@@ -364,6 +369,36 @@ export default function Lottery() {
     if (!winnerType) return;
     const nextClaimed = { ...claimedTypes, [winnerType]: assignedTrainer };
     setClaimedTypes(nextClaimed);
+    setShowTypeConfetti(true);
+    setTimeout(() => setShowTypeConfetti(false), 2600);
+  };
+
+  const handleReplaceClaimedType = (
+    oldTypeKey: string,
+    newTypeKey: string,
+    assignedTrainer: string
+  ) => {
+    if (!newTypeKey) return;
+    setClaimedTypes((prev) => {
+      if (!(oldTypeKey in prev)) {
+        return { ...prev, [newTypeKey]: assignedTrainer };
+      }
+      return replaceClaimedType(prev, oldTypeKey, newTypeKey, assignedTrainer);
+    });
+    setRolledTypes((prev) => {
+      if (!(oldTypeKey in prev) && !(newTypeKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[oldTypeKey];
+      delete next[newTypeKey];
+      return next;
+    });
+    setClaimedTypePokemons((prev) => {
+      if (!(oldTypeKey in prev) && !(newTypeKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[oldTypeKey];
+      delete next[newTypeKey];
+      return next;
+    });
     setShowTypeConfetti(true);
     setTimeout(() => setShowTypeConfetti(false), 2600);
   };
@@ -1641,6 +1676,7 @@ export default function Lottery() {
                 nextSpinTrainer={typeSpinTargetTrainer}
                 isBusy={isDrawing || isTypeModalOpen}
                 onOpenRoulette={(trainer) => handleOpenTypeModal(trainer)}
+                onRerollType={(typeKey, trainer) => handleOpenTypeModal(trainer, typeKey)}
                 onQuickShuffleOrder={handleQuickShuffleTypeOrder}
                 onDrawTypePokemon={(typeKey, trainer) =>
                   handleDrawFromRouletteType(typeKey, trainer, { suppressResultsModal: false })
@@ -3198,7 +3234,11 @@ export default function Lottery() {
       <TypeDraftModal
         isOpen={isTypeModalOpen}
         initialTrainer={typeModalInitialTrainer}
-        onClose={() => setIsTypeModalOpen(false)}
+        initialRerollTarget={typeModalInitialReroll}
+        onClose={() => {
+          setIsTypeModalOpen(false);
+          setTypeModalInitialReroll(null);
+        }}
         orderedParticipants={orderedTypeDraftParticipants}
         draftOrder={draftOrder}
         availableWheelTypes={availableWheelTypes}
@@ -3211,6 +3251,7 @@ export default function Lottery() {
         soundEnabled={typeWheelSound}
         onToggleSound={() => setTypeWheelSound(!typeWheelSound)}
         onSpinComplete={handleTypeWheelSpinComplete}
+        onReplaceType={handleReplaceClaimedType}
         onAssignManualType={handleAssignTypeToTrainer}
         onDrawPokemonsForType={(typeKey, trainer) =>
           handleDrawFromRouletteType(typeKey, trainer, { suppressResultsModal: true })
